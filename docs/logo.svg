@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 400" width="400" height="400" role="img" aria-labelledby="title">
+  <title id="title">glTF Renderer API</title>
+  <path fill="#101512" d="M0 0h400v400H0z"/>
+  <path fill="none" stroke="#f1f4f2" stroke-width="4" d="M34 107V34h73m186 0h73v73m0 186v73h-73m-186 0H34v-73"/>
+  <path fill="none" stroke="#f1f4f2" stroke-width="10" stroke-linejoin="round" d="m200 72 111 64v128l-111 64-111-64V136Z"/>
+  <path fill="#00ff9d" d="m200 200 111-64v128l-111 64Z"/>
+  <path fill="none" stroke="#101512" stroke-width="8" stroke-linejoin="round" d="m200 200 111 64"/>
+  <path fill="none" stroke="#f1f4f2" stroke-width="10" stroke-linejoin="round" d="m89 136 111 64 111-64m-111 64v128m0-256 111 64v128l-111 64-111-64V136Z"/>
+  <circle cx="200" cy="200" r="13" fill="#f1f4f2"/>
+</svg>

@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Developer documentation for glTF Renderer API on Minecraft Forge 1.20.1.">
+  <title>glTF Renderer API · Uncool Labs</title>
+  <link rel="icon" type="image/svg+xml" href="logo.svg">
+  <link rel="stylesheet" href="site.css">
+</head>
+<body id="top">
+  <a class="skip" href="#setup">Skip to documentation</a>
+  <header class="masthead">
+    <div class="wrap">
+      <a class="brand" href="#top"><img src="logo.svg" alt="" width="32" height="32">Uncool Labs</a>
+      <nav aria-label="Project">
+        <a href="https://github.com/danialisntcool/GLTF-Renderer-API">GitHub</a>
+        <a href="https://github.com/danialisntcool/GLTF-Renderer-API/releases">Releases</a>
+        <a href="https://www.curseforge.com/minecraft/mc-mods/gltf-renderer-api">CurseForge</a>
+      </nav>
+    </div>
+  </header>
+  <main class="wrap">
+    <div class="hero">
+      <div>
+        <h1>glTF Renderer API</h1>
+        <p class="intro">Render glTF 2.0 models in Minecraft Forge 1.20.1, from animated entities and baked blocks to inventory items and GUI previews.</p>
+        <a class="button" href="#setup">Set up the API</a>
+      </div>
+      <img class="project-mark" src="logo.svg" alt="" width="240" height="240">
+    </div>
+    <div class="docs">
+      <nav class="toc" aria-label="Documentation">
+        <strong>On this page</strong>
+        <a href="#setup">Dependency setup</a>
+        <a href="#first-model">First model</a>
+        <a href="#integrations">Integrations</a>
+        <a href="#animation">Animation and scenes</a>
+        <a href="#pipeline">How rendering works</a>
+        <a href="#assets">Supported assets</a>
+        <a href="#troubleshooting">Troubleshooting</a>
+      </nav>
+      <div class="content">
+        <section id="setup">
+          <h2>Set up the dependency</h2>
+          <p>Use Forge 47 and Java 17. Install the library wherever your mod or modpack requires it. The library registers its demo block and entity on both sides. Call <code>me.danialisntcool.gltfapi.api.client</code> only from code that loads on the physical client.</p>
+          <h3>ForgeGradle</h3>
+          <p>This example pins the <a href="https://www.curseforge.com/minecraft/mc-mods/gltf-renderer-api/files/9119214">published beta.6 runtime</a>.</p>
+          <pre tabindex="0" aria-label="ForgeGradle dependency"><code>repositories {
+    maven {
+        url = "https://cursemaven.com"
+        content { includeGroup("curse.maven") }
+    }
+}
+
+dependencies {
+    implementation fg.deobf("curse.maven:gltf-renderer-api-1672223:9119214")
+}</code></pre>
+          <h3>Declare a required dependency</h3>
+          <p>In <code>META-INF/mods.toml</code>, replace <code>yourmod</code> with your mod ID. Use <code>CLIENT</code> when the dependency is required only by client code. Use <code>BOTH</code> if your mod requires its presence on both sides.</p>
+          <pre tabindex="0" aria-label="Forge dependency metadata"><code>[[dependencies.yourmod]]
+modId="gltf_renderer_api"
+mandatory=true
+versionRange="[1.0.0-beta.6,)"
+ordering="AFTER"
+side="CLIENT"</code></pre>
+          <p>For Forge’s registration and classloading guidance, see <a href="https://docs.minecraftforge.net/en/1.20.1/concepts/sides/">Sides in Forge 1.20.1</a>.</p>
+        </section>
+        <section id="first-model">
+          <h2>Render your first model</h2>
+          <p>Place a model at <code>src/main/resources/assets/yourmod/models/gltf/robot.glb</code>. The full model resource ID is <code>yourmod:models/gltf/robot.glb</code>. Keep any external textures or buffers at their relative paths under the same resource namespace.</p>
+          <pre tabindex="0" aria-label="Java rendering example"><code>import com.mojang.blaze3d.vertex.PoseStack;
+import me.danialisntcool.gltfapi.api.client.GltfApi;
+import me.danialisntcool.gltfapi.api.client.GltfModelHandle;
+import me.danialisntcool.gltfapi.api.client.GltfRenderContext;
+import net.minecraft.client.renderer.MultiBufferSource;
+import net.minecraft.resources.ResourceLocation;
+
+final class RobotRender {
+    private static final GltfModelHandle ROBOT = GltfApi.model(
+            new ResourceLocation("yourmod", "models/gltf/robot.glb"));
+
+    static boolean render(PoseStack pose, MultiBufferSource buffers,
+                          int packedLight, int packedOverlay) {
+        return GltfApi.render(ROBOT, GltfRenderContext.create(
+                pose, buffers, packedLight, packedOverlay));
+    }
+}</code></pre>
+          <p>Call <code>render</code> from a client render callback using that callback’s pose stack, buffers, light and overlay. Keep the handle in a field so Minecraft resource reloads can replace the model behind it. <code>render</code> returns <code>false</code> if the model is unavailable or culled. Check <code>ROBOT.loadFailure()</code> or the client log to diagnose a failed load.</p>
+        </section>
+        <section id="integrations">
+          <h2>Choose an integration</h2>
+          <dl class="integrations">
+            <div><dt>Entities</dt><dd>Extend <code>GltfEntityRenderer&lt;T&gt;</code>, provide <code>getTextureLocation</code> and register the renderer in <code>EntityRenderersEvent.RegisterRenderers</code>.</dd></div>
+            <div><dt>Block entities</dt><dd>Extend <code>GltfBlockEntityRenderer&lt;T&gt;</code> and register it for your block entity type. Override <code>renderOptions</code> for pose and placement.</dd></div>
+            <div><dt>Items and inventory</dt><dd>Use the baked loader for static items. For animated or custom items, wire a <code>GltfItemRenderer</code> through Forge’s <a href="https://docs.minecraftforge.net/en/1.20.1/items/bewlr/">BlockEntityWithoutLevelRenderer</a> hook and use a custom-renderer item model such as <code>builtin/entity</code>.</dd></div>
+            <div><dt>GUI previews</dt><dd>Call <code>GltfGuiRenderer.render(graphics, model, x, y, depth, scale)</code> with the screen’s <code>GuiGraphics</code>. An overload accepts render options.</dd></div>
+            <div><dt>Armor layers</dt><dd>Attach a <code>GltfArmorLayer</code> to a compatible living-entity renderer. Filter equipment in <code>shouldRender</code> and supply placement or pose in <code>renderOptions</code>.</dd></div>
+            <div><dt>Particles</dt><dd>Use <code>GltfParticle</code> from a client particle provider. Override <code>billboard()</code> for camera-facing particles and <code>renderOptions</code> for animation or scale.</dd></div>
+          </dl>
+          <h3>Bake a static block or item</h3>
+          <p>Put this Forge model JSON in <code>models/block</code> or <code>models/item</code> and reference it as a normal model. The loader bakes the default scene with the specified Minecraft atlas sprite. Use static geometry without skins or morph targets.</p>
+          <pre tabindex="0" aria-label="Forge baked model JSON"><code>{
+  "loader": "gltf_renderer_api:gltf",
+  "model": "yourmod:models/gltf/robot.glb",
+  "texture": "base",
+  "textures": {
+    "base": "yourmod:block/robot",
+    "particle": "yourmod:block/robot"
+  }
+}</code></pre>
+          <p>For an inventory model supplied at runtime, <code>GltfItemModels.register(itemId, modelId)</code> registers a replacement before the model-baking events. Pass the replacement model ID without a <code>.json</code> extension.</p>
+        </section>
+        <section id="animation">
+          <h2>Animation, scenes and culling</h2>
+          <p>Look up case-sensitive names with <code>handle.animationNames()</code>, <code>handle.sceneNames()</code> and <code>GltfApi.nodeNames(handle)</code>. Drive animation using time in seconds and use the same options for rendering and posed bounds.</p>
+          <pre tabindex="0" aria-label="Animation and scene example"><code>GltfRenderOptions options = GltfRenderOptions.DEFAULT
+        .withScene("Robot")
+        .withAnimation("Walk", elapsedSeconds);
+GltfApi.render(ROBOT, context.withOptions(options));</code></pre>
+          <p>Use <code>withTransform(translation, rotation, scale)</code> for per-draw placement and <code>withNodeRotationOffsets(offsets)</code> for live relative node rotations. An offset assigned by node index takes precedence over an offset assigned by name.</p>
+          <p>Use <code>GltfApi.bounds(handle, options)</code> for posed, model-space bounds. Pass <code>context.withCulling(frustum, modelToWorld)</code> when you have a world-space frustum and the base transform. The API applies the options transform itself. For level of detail, use <code>GltfLodGroup</code> with ascending <code>GltfLodLevel</code> distances and call <code>GltfApi.renderLod</code>.</p>
+        </section>
+        <section id="pipeline">
+          <h2>How rendering works</h2>
+          <ol>
+            <li>Client resource reload discovers <code>.gltf</code> and <code>.glb</code> under <code>models/gltf</code> in enabled resource packs. It parses buffers, geometry, materials, node hierarchies and animation data.</li>
+            <li>The reload applies textures and uploads geometry on the client render thread. Model handles resolve by resource ID, so renderers can keep using them after a reload.</li>
+            <li>Each submission resolves its scene and pose, then chooses the native indexed path or the buffered compatibility path. Opaque work can reuse buffers or batch compatible draws. Blended primitives use separate ordering.</li>
+          </ol>
+          <dl>
+            <dt><code>render</code> / <code>renderRequired</code></dt>
+            <dd>Draw using the active context. <code>renderRequired</code> throws when the model could not be resolved.</dd>
+            <dt><code>renderWorld</code> / <code>renderBatch</code></dt>
+            <dd>Submit world draws or an explicit iterable of <code>GltfRenderRequest</code> snapshots. World eligibility depends on render stage, buffer source, shader pass and material.</dd>
+            <dt><code>renderBuffered</code></dt>
+            <dd>Use the buffered path when a render callback needs the supplied Minecraft buffers, for example a screen or item renderer.</dd>
+          </dl>
+          <p><code>AUTO</code> considers the client config and installed renderer. Active supported shader and shadow passes use the compatibility path. Optional integrations include Embeddium and Oculus on Forge. Shader-pack material appearance can vary.</p>
+          <p>Register a callback with <code>GltfMaterialRenderers.register(handle, renderer)</code> for per-model custom material drawing. Return <code>true</code> for a handled primitive or <code>false</code> to let the default renderer draw it.</p>
+        </section>
+        <section id="assets">
+          <h2>Supported assets</h2>
+          <ul>
+            <li>glTF 2.x JSON and GLB, including embedded data and relative dependencies in a resource pack.</li>
+            <li>Triangle lists, strips and fans. Skinning uses up to 64 joints per skin and up to four morph targets per primitive.</li>
+            <li>Base color, normal, metallic-roughness, occlusion and emissive textures, plus opaque, mask and blend alpha modes. The baked atlas path uses its specified Minecraft sprite.</li>
+            <li>Draco, Meshopt and KTX2/BasisU codecs. Supply the regular image source alongside an optional KTX2 source when you need a fallback.</li>
+            <li>Supported required extensions include <code>KHR_materials_unlit</code>, <code>KHR_texture_transform</code>, <code>KHR_mesh_quantization</code>, <code>EXT_mesh_gpu_instancing</code>, <code>KHR_draco_mesh_compression</code>, <code>EXT_meshopt_compression</code> and <code>KHR_texture_basisu</code>.</li>
+          </ul>
+          <p>Use lowercase Minecraft resource paths. Bundle external model dependencies locally. Default limits are 128 MiB per resource and 256 MiB per checked decoded buffer or array.</p>
+        </section>
+        <section id="troubleshooting">
+          <h2>Troubleshoot a model</h2>
+          <details><summary>The model is invisible</summary><p>Check the resource ID, including <code>models/gltf/</code> and the file extension. Reload client resources with <kbd>F3</kbd> + <kbd>T</kbd>, check <code>handle.isLoaded()</code> and read <code>handle.loadFailure()</code>. Verify the selected scene, scale and pose against the camera.</p></details>
+          <details><summary>A texture is missing or pink</summary><p>Check that each external URI resolves to an asset in the same namespace. For the baked loader, verify the specified Minecraft atlas sprite. For KTX2, supply an ordinary fallback image if the source should survive a codec or GPU upload failure.</p></details>
+          <details><summary>The model behaves differently under a shader pack</summary><p>Reproduce the same draw with the pack disabled and include the renderer, shader-pack version and render mode in your report. The client config includes <code>renderMode</code>, <code>shaderMaterialFormat</code>, <code>shaderGeometryCache</code>, <code>worldBatching</code>, <code>modelRenderDistance</code> and <code>inventoryIconCache</code>.</p></details>
+          <details><summary>How do I measure render performance?</summary><p>Use <code>/gltfprofile start 20</code> in a world where you have command permissions to sample an existing scene. Run the same camera path and settings before comparing frame times. <code>/gltfbenchmark</code> offers a synthetic model workload.</p></details>
+          <p>Share the Minecraft, Forge and mod versions, the client log and a small asset you can redistribute when you <a href="https://github.com/danialisntcool/GLTF-Renderer-API/issues">report an issue</a>.</p>
+        </section>
+      </div>
+    </div>
+  </main>
+  <footer>
+    <div class="wrap">
+      <span>© 2026 Uncool Labs</span>
+      <nav aria-label="Support and licensing">
+        <a href="https://github.com/danialisntcool/GLTF-Renderer-API/blob/main/LICENSE.txt">License</a>
+        <a href="https://github.com/danialisntcool/GLTF-Renderer-API/blob/main/THIRD_PARTY_NOTICES.txt">Third-party notices</a>
+        <a href="https://discord.gg/2bfE2Ku3He">Discord</a>
+      </nav>
+    </div>
+  </footer>
+</body>
+</html>
