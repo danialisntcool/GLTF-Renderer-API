@@ -31,7 +31,7 @@ The public rendering package is `me.danialisntcool.gltfapi.api.client`. The [dev
 
 Use Java 17 and Gradle 8.8. Run `gradle build` for the local build and test suite. The main local build output is `build/libs/gltf_renderer_api-<version>.jar`.
 
-Source available under the existing [Uncool Labs license](LICENSE.txt). See the [third-party notices](THIRD_PARTY_NOTICES.txt) for dependency and sample asset attribution.
+Project code and documentation are licensed under the [MIT License](LICENSE.txt). See the [third-party notices](THIRD_PARTY_NOTICES.txt) for dependency and asset attribution.
 
 <img src="docs/openai.png" width="152" height="82" alt="">
 

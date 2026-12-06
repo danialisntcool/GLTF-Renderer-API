@@ -1,6 +1,6 @@
 glTF Renderer API Third-Party Notices
 
-The glTF Renderer API contains or distributes the following third-party components. These components are not covered by the Uncool Labs proprietary license. Each remains governed by its own license.
+The glTF Renderer API contains, distributes, or credits the following third-party components and assets. Each remains governed by its own terms.
 
 Drako 1.4.2
 Project: https://github.com/fileformat-drako/FileFormat.Drako-for-Java
@@ -38,3 +38,5 @@ License: https://creativecommons.org/licenses/by/4.0/
 The asset is packaged as optional test content for the renderer. Uncool Labs does not claim authorship or exclusive rights over it.
 
 Minecraft, Minecraft Forge, Embeddium, Oculus, Iris, and other names belong to their respective owners. Their mention indicates compatibility or a development dependency and does not imply ownership or endorsement.
+
+The OpenAI logo belongs to OpenAI and appears in the project documentation to credit development assistance.
