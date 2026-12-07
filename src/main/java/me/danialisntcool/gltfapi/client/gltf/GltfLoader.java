@@ -33,22 +33,27 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Optional;
 import java.util.Set;
 
 public final class GltfLoader {
     private static final int GLB_MAGIC = 0x46546C67;
     private static final int JSON_CHUNK = 0x4E4F534A;
     private static final int BIN_CHUNK = 0x004E4942;
+    private static final String MESHOPT = "EXT_meshopt_compression";
     private static final Set<String> SUPPORTED_EXTENSIONS = Set.of(
             "KHR_materials_unlit", "KHR_texture_transform", "KHR_mesh_quantization",
-            "EXT_mesh_gpu_instancing", "KHR_draco_mesh_compression", "EXT_meshopt_compression",
+            "EXT_mesh_gpu_instancing", "KHR_draco_mesh_compression", MESHOPT,
             "KHR_texture_basisu");
+    private static final GltfMaterial DEFAULT_MATERIAL = new GltfMaterial(null, null, null, null, null,
+            1.0F, 1.0F, 1.0F, 1.0F, 1.0F, 1.0F, 1.0F, 1.0F,
+            0.0F, 0.0F, 0.0F, GltfMaterial.AlphaMode.OPAQUE, 0.5F, false, false);
 
     private final ResourceManager resourceManager;
     private final ResourceLocation location;
     private final JsonObject root;
-    private final List<byte[]> buffers;
+    private final boolean meshoptRequired;
+    private final List<BufferData> buffers;
+    private final int sourceBufferCount;
     private final List<BufferView> bufferViews;
     private final List<Accessor> accessors;
     private final List<GltfImageData> images;
@@ -60,8 +65,9 @@ public final class GltfLoader {
         this.location = location;
         ParsedContainer container = parseContainer(fileBytes);
         this.root = JsonParser.parseString(container.json()).getAsJsonObject();
-        verifyAsset();
+        meshoptRequired = verifyAsset();
         this.buffers = loadBuffers(container.binaryChunk());
+        this.sourceBufferCount = buffers.size();
         this.bufferViews = loadBufferViews();
         this.accessors = loadAccessors();
         this.images = loadImages();
@@ -89,6 +95,7 @@ public final class GltfLoader {
         JsonArray nodeDefinitions = array(root, "nodes");
         List<GltfNode> nodes = loadNodes(nodeDefinitions);
         int[] nodeOrder = GltfNode.parentFirstOrder(nodes);
+        List<GltfSkin> skins = loadSkins(nodes);
         List<GltfScene> scenes = loadScenes(nodes);
         int defaultScene = integer(root, "scene", 0);
         if (defaultScene < 0 || defaultScene >= scenes.size()) {
@@ -105,14 +112,16 @@ public final class GltfLoader {
             GltfNode node = nodes.get(nodeIndex);
             if (node.mesh() >= 0) {
                 addMesh(node.mesh(), transforms[nodeIndex], primitives, nodeIndex, node.skin(),
+                        node.skin() < 0 ? 0 : skins.get(node.skin()).joints().length,
                         instanceTransforms(nodeDefinitions.get(nodeIndex).getAsJsonObject()));
             }
         }
         return new GltfModel(location, primitives, embeddedTextures, nodes, scenes, defaultScene,
-                loadAnimations(nodes), loadSkins(nodes), nodeOrder);
+                loadAnimations(nodes), skins, nodeOrder);
     }
 
     private void addMesh(int meshIndex, Matrix4f transform, List<GltfPrimitive> output, int nodeIndex, int skinIndex,
+                         int jointCount,
                          List<Matrix4f> instances) {
         JsonArray meshes = requiredArray(root, "meshes");
         if (meshIndex < 0 || meshIndex >= meshes.size()) {
@@ -170,14 +179,14 @@ public final class GltfLoader {
                 weights = readPrimitiveAttribute(attributes, "WEIGHTS_0", 4, draco);
                 requireVertexAttributeSize("JOINTS_0", joints.length, vertexCount * 4);
                 requireVertexAttributeSize("WEIGHTS_0", weights.length, vertexCount * 4);
-                normalizeWeights(weights);
+                normalizeWeights(joints, weights, jointCount);
             }
             requireVertexAttributeSize("NORMAL", normals.length, vertexCount * 3);
             requireVertexAttributeSize("TEXCOORD_0", textureCoordinates.length, vertexCount * 2);
             requireVertexAttributeSize("TEXCOORD_1", secondaryTextureCoordinates.length, vertexCount * 2);
             requireVertexAttributeSize("COLOR_0", colors.length, vertexCount * 4);
             int materialIndex = integer(primitive, "material", -1);
-            GltfMaterial material = materialIndex >= 0 ? indexed(materials, materialIndex, "material") : defaultMaterial();
+            GltfMaterial material = materialIndex >= 0 ? indexed(materials, materialIndex, "material") : DEFAULT_MATERIAL;
             JsonArray targets = array(primitive, "targets");
             if (targets.size() > 4) {
                 throw error("Primitive exceeds the four-target GPU morph limit");
@@ -213,11 +222,7 @@ public final class GltfLoader {
         JsonObject extension = primitive.getAsJsonObject("extensions")
                 .getAsJsonObject("KHR_draco_mesh_compression");
         BufferView view = indexed(bufferViews, requiredInt(extension, "bufferView"), "Draco buffer view");
-        byte[] buffer = indexed(buffers, view.buffer(), "Draco buffer");
-        if (view.byteOffset() < 0 || view.byteLength() < 0
-                || (long) view.byteOffset() + view.byteLength() > buffer.length) {
-            throw error("Draco buffer view is out of range");
-        }
+        byte[] buffer = bufferBytes(view.buffer());
         byte[] compressed = new byte[view.byteLength()];
         System.arraycopy(buffer, view.byteOffset(), compressed, 0, compressed.length);
         DracoPointCloud pointCloud;
@@ -308,11 +313,16 @@ public final class GltfLoader {
         return expandColors(source, components, vertexCount);
     }
 
-    private void normalizeWeights(float[] weights) {
+    private void normalizeWeights(float[] joints, float[] weights, int jointCount) {
         for (int offset = 0; offset < weights.length; offset += 4) {
             for (int influence = 0; influence < 4; influence++) {
-                if (!Float.isFinite(weights[offset + influence]) || weights[offset + influence] < 0) {
+                int index = offset + influence;
+                if (!Float.isFinite(weights[index]) || weights[index] < 0) {
                     throw error("Skin weights must be finite and nonnegative");
+                }
+                float joint = joints[index];
+                if (joint < 0 || joint >= jointCount || joint != (int) joint) {
+                    throw error("JOINTS_0 contains a joint outside its skin");
                 }
             }
             float sum = weights[offset] + weights[offset + 1] + weights[offset + 2] + weights[offset + 3];
@@ -369,19 +379,12 @@ public final class GltfLoader {
         return result;
     }
 
-    private float[] readColors(int accessorIndex, int vertexCount) {
-        Accessor accessor = indexed(accessors, accessorIndex, "accessor");
-        int components = componentCount(accessor.type());
-        if (components != 3 && components != 4) {
-            throw error("COLOR_0 must use VEC3 or VEC4");
-        }
-        float[] source = readFloatAccessor(accessorIndex, components);
-        return expandColors(source, components, vertexCount);
-    }
-
     private float[] expandColors(float[] source, int components, int vertexCount) {
         if (source.length != vertexCount * components) {
             throw error("COLOR_0 count does not match POSITION");
+        }
+        if (components == 4) {
+            return source;
         }
         float[] result = new float[vertexCount * 4];
         for (int vertex = 0; vertex < vertexCount; vertex++) {
@@ -390,7 +393,7 @@ public final class GltfLoader {
             result[targetOffset] = source[sourceOffset];
             result[targetOffset + 1] = source[sourceOffset + 1];
             result[targetOffset + 2] = source[sourceOffset + 2];
-            result[targetOffset + 3] = components == 4 ? source[sourceOffset + 3] : 1.0F;
+            result[targetOffset + 3] = 1.0F;
         }
         return result;
     }
@@ -407,7 +410,7 @@ public final class GltfLoader {
         int elementSize = componentSize * components;
         if (accessor.bufferView() >= 0) {
             BufferView view = indexed(bufferViews, accessor.bufferView(), "buffer view");
-            byte[] buffer = indexed(buffers, view.buffer(), "buffer");
+            byte[] buffer = bufferBytes(view.buffer());
             int stride = view.byteStride() == 0 ? elementSize : view.byteStride();
             validateReadRange(buffer, view, accessor.byteOffset(), accessor.count(), stride, elementSize);
             ByteBuffer data = ByteBuffer.wrap(buffer).order(ByteOrder.LITTLE_ENDIAN);
@@ -437,7 +440,7 @@ public final class GltfLoader {
         int componentSize = componentSize(accessor.componentType());
         if (accessor.bufferView() >= 0) {
             BufferView view = indexed(bufferViews, accessor.bufferView(), "buffer view");
-            byte[] buffer = indexed(buffers, view.buffer(), "buffer");
+            byte[] buffer = bufferBytes(view.buffer());
             int stride = view.byteStride() == 0 ? componentSize : view.byteStride();
             validateReadRange(buffer, view, accessor.byteOffset(), accessor.count(), stride, componentSize);
             ByteBuffer data = ByteBuffer.wrap(buffer).order(ByteOrder.LITTLE_ENDIAN);
@@ -457,7 +460,7 @@ public final class GltfLoader {
         }
         int[] targetIndices = readSparseTargetIndices(accessorIndex, accessor.count(), sparse);
         BufferView valuesView = indexed(bufferViews, sparse.valuesBufferView(), "sparse values buffer view");
-        byte[] valuesBuffer = indexed(buffers, valuesView.buffer(), "buffer");
+        byte[] valuesBuffer = bufferBytes(valuesView.buffer());
         int componentSize = componentSize(accessor.componentType());
         int elementSize = componentSize * components;
         validateReadRange(valuesBuffer, valuesView, sparse.valuesByteOffset(), sparse.count(), elementSize, elementSize);
@@ -480,7 +483,7 @@ public final class GltfLoader {
         }
         int[] targetIndices = readSparseTargetIndices(accessorIndex, accessor.count(), sparse);
         BufferView valuesView = indexed(bufferViews, sparse.valuesBufferView(), "sparse values buffer view");
-        byte[] valuesBuffer = indexed(buffers, valuesView.buffer(), "buffer");
+        byte[] valuesBuffer = bufferBytes(valuesView.buffer());
         int componentSize = componentSize(accessor.componentType());
         validateReadRange(valuesBuffer, valuesView, sparse.valuesByteOffset(), sparse.count(), componentSize, componentSize);
         ByteBuffer data = ByteBuffer.wrap(valuesBuffer).order(ByteOrder.LITTLE_ENDIAN);
@@ -500,7 +503,7 @@ public final class GltfLoader {
             throw error("Sparse accessor " + accessorIndex + " uses an invalid index component type");
         }
         BufferView view = indexed(bufferViews, sparse.indicesBufferView(), "sparse indices buffer view");
-        byte[] buffer = indexed(buffers, view.buffer(), "buffer");
+        byte[] buffer = bufferBytes(view.buffer());
         int componentSize = componentSize(sparse.indicesComponentType());
         validateReadRange(buffer, view, sparse.indicesByteOffset(), sparse.count(), componentSize, componentSize);
         ByteBuffer data = ByteBuffer.wrap(buffer).order(ByteOrder.LITTLE_ENDIAN);
@@ -531,24 +534,29 @@ public final class GltfLoader {
         return (int) value;
     }
 
-    private List<byte[]> loadBuffers(byte[] binaryChunk) {
+    private List<BufferData> loadBuffers(byte[] binaryChunk) {
         JsonArray definitions = array(root, "buffers");
-        List<byte[]> result = new ArrayList<>(definitions.size());
+        List<BufferData> result = new ArrayList<>(definitions.size());
         for (int index = 0; index < definitions.size(); index++) {
             JsonObject definition = definitions.get(index).getAsJsonObject();
+            int declaredLength = requiredInt(definition, "byteLength");
+            if (declaredLength <= 0) {
+                throw error("Buffer " + index + " must have a positive byteLength");
+            }
             byte[] data;
             if (definition.has("uri")) {
                 data = loadUriBytes(definition.get("uri").getAsString());
             } else if (index == 0 && binaryChunk != null) {
                 data = binaryChunk;
+            } else if (meshoptRequired) {
+                data = null;
             } else {
                 throw error("Buffer " + index + " has no URI or GLB binary chunk");
             }
-            int declaredLength = requiredInt(definition, "byteLength");
-            if (data.length < declaredLength) {
+            if (data != null && data.length < declaredLength) {
                 throw error("Buffer " + index + " is shorter than its declared byteLength");
             }
-            result.add(data);
+            result.add(new BufferData(data, declaredLength));
         }
         return result;
     }
@@ -557,43 +565,71 @@ public final class GltfLoader {
         List<BufferView> result = new ArrayList<>();
         for (JsonElement element : array(root, "bufferViews")) {
             JsonObject view = element.getAsJsonObject();
-            if (view.has("extensions")
-                    && view.getAsJsonObject("extensions").has("EXT_meshopt_compression")) {
-                result.add(decodeMeshoptBufferView(view,
-                        view.getAsJsonObject("extensions").getAsJsonObject("EXT_meshopt_compression")));
-            } else {
-                result.add(new BufferView(
-                        requiredInt(view, "buffer"),
-                        integer(view, "byteOffset", 0),
-                        requiredInt(view, "byteLength"),
-                        integer(view, "byteStride", 0)));
+            BufferView fallback = new BufferView(requiredInt(view, "buffer"), integer(view, "byteOffset", 0),
+                    requiredInt(view, "byteLength"), integer(view, "byteStride", 0));
+            BufferData source = sourceBuffer(fallback.buffer());
+            if (fallback.byteOffset() < 0 || fallback.byteLength() <= 0 || fallback.byteStride() < 0
+                    || (long) fallback.byteOffset() + fallback.byteLength() > source.length()) {
+                throw error("Buffer view is outside its declared buffer");
             }
+            JsonObject extensions = view.getAsJsonObject("extensions");
+            JsonObject compression = extensions == null ? null : extensions.getAsJsonObject(MESHOPT);
+            if (compression != null) {
+                try {
+                    result.add(decodeMeshoptBufferView(fallback, compression));
+                    continue;
+                } catch (GltfLoadException | LinkageError exception) {
+                    if (meshoptRequired || source.bytes() == null) {
+                        throw exception;
+                    }
+                }
+            }
+            bufferBytes(fallback.buffer());
+            result.add(fallback);
         }
         return result;
     }
 
-    private BufferView decodeMeshoptBufferView(JsonObject parent, JsonObject extension) {
+    private BufferView decodeMeshoptBufferView(BufferView parent, JsonObject extension) {
         int sourceBufferIndex = requiredInt(extension, "buffer");
-        byte[] sourceBuffer = indexed(buffers, sourceBufferIndex, "meshopt source buffer");
+        BufferData sourceBuffer = sourceBuffer(sourceBufferIndex);
+        byte[] sourceBytes = bufferBytes(sourceBufferIndex);
         int sourceOffset = integer(extension, "byteOffset", 0);
         int sourceLength = requiredInt(extension, "byteLength");
         int stride = requiredInt(extension, "byteStride");
         int count = requiredInt(extension, "count");
-        if (sourceOffset < 0 || sourceLength < 0 || stride <= 0 || count < 0
-                || (long) sourceOffset + sourceLength > sourceBuffer.length
+        if (sourceOffset < 0 || sourceLength <= 0 || stride <= 0 || count <= 0
+                || (long) sourceOffset + sourceLength > sourceBuffer.length()
                 || (long) stride * count > ModMetadata.MAX_DECODED_BUFFER_BYTES) {
             throw error("EXT_meshopt_compression contains an invalid byte range");
         }
         int outputLength = stride * count;
-        int declaredLength = requiredInt(parent, "byteLength");
-        if (declaredLength != outputLength) {
+        if (parent.byteLength() != outputLength || parent.byteStride() != 0 && parent.byteStride() != stride) {
             throw error("EXT_meshopt_compression output size does not match its buffer view");
         }
+        String mode = requiredString(extension, "mode");
+        String filter = string(extension, "filter", "NONE");
+        boolean validMode = switch (mode) {
+            case "ATTRIBUTES" -> stride % 4 == 0 && stride <= 256;
+            case "TRIANGLES" -> (stride == 2 || stride == 4) && count % 3 == 0;
+            case "INDICES" -> stride == 2 || stride == 4;
+            default -> false;
+        };
+        boolean validFilter = switch (filter) {
+            case "NONE" -> true;
+            case "OCTAHEDRAL" -> "ATTRIBUTES".equals(mode) && (stride == 4 || stride == 8);
+            case "QUATERNION" -> "ATTRIBUTES".equals(mode) && stride == 8;
+            case "EXPONENTIAL" -> "ATTRIBUTES".equals(mode) && stride % 4 == 0;
+            default -> false;
+        };
+        if (!validMode || !validFilter) {
+            throw error("EXT_meshopt_compression has an invalid mode, filter or stride");
+        }
         ByteBuffer source = MemoryUtil.memAlloc(sourceLength);
-        ByteBuffer output = MemoryUtil.memAlloc(outputLength);
+        ByteBuffer output = null;
         try {
-            source.put(sourceBuffer, sourceOffset, sourceLength).flip();
-            String mode = requiredString(extension, "mode");
+            output = MemoryUtil.memAlloc(outputLength);
+            source.put(sourceBytes, sourceOffset, sourceLength).flip();
             int status = switch (mode) {
                 case "ATTRIBUTES" -> MeshOptimizer.meshopt_decodeVertexBuffer(output, count, stride, source);
                 case "TRIANGLES" -> MeshOptimizer.meshopt_decodeIndexBuffer(output, count, stride, source);
@@ -603,7 +639,6 @@ public final class GltfLoader {
             if (status != 0) {
                 throw error("Meshoptimizer rejected compressed buffer data with status " + status);
             }
-            String filter = string(extension, "filter", "NONE");
             switch (filter) {
                 case "NONE" -> {
                 }
@@ -616,13 +651,27 @@ public final class GltfLoader {
             output.position(0);
             output.get(decoded);
             int decodedBufferIndex = buffers.size();
-            buffers.add(decoded);
-            return new BufferView(decodedBufferIndex, 0, outputLength,
-                    integer(parent, "byteStride", stride));
+            buffers.add(new BufferData(decoded, outputLength));
+            return new BufferView(decodedBufferIndex, 0, outputLength, stride);
         } finally {
-            MemoryUtil.memFree(output);
+            if (output != null) MemoryUtil.memFree(output);
             MemoryUtil.memFree(source);
         }
+    }
+
+    private BufferData sourceBuffer(int index) {
+        if (index < 0 || index >= sourceBufferCount) {
+            throw error("Buffer index " + index + " is out of range");
+        }
+        return buffers.get(index);
+    }
+
+    private byte[] bufferBytes(int index) {
+        byte[] bytes = indexed(buffers, index, "buffer").bytes();
+        if (bytes == null) {
+            throw error("Buffer " + index + " is a meshopt placeholder without uncompressed data");
+        }
+        return bytes;
     }
 
     private List<Accessor> loadAccessors() {
@@ -670,10 +719,7 @@ public final class GltfLoader {
                 }
             } else if (image.has("bufferView")) {
                 BufferView view = indexed(bufferViews, image.get("bufferView").getAsInt(), "buffer view");
-                byte[] buffer = indexed(buffers, view.buffer(), "buffer");
-                if (view.byteOffset() < 0 || view.byteLength() < 0 || view.byteOffset() + view.byteLength() > buffer.length) {
-                    throw error("Embedded image buffer view is out of range");
-                }
+                byte[] buffer = bufferBytes(view.buffer());
                 byte[] bytes = new byte[view.byteLength()];
                 System.arraycopy(buffer, view.byteOffset(), bytes, 0, bytes.length);
                 result.add(new GltfImageData(bytes, isKtx2(bytes, string(image, "mimeType", ""))));
@@ -931,7 +977,7 @@ public final class GltfLoader {
                     throw error("Animation " + animationIndex + " has an empty input accessor");
                 }
                 for (int key = 0; key < times.length; key++) {
-                    if (times[key] < 0.0F || (key > 0 && times[key] <= times[key - 1])) {
+                    if (!Float.isFinite(times[key]) || times[key] < 0.0F || (key > 0 && times[key] <= times[key - 1])) {
                         throw error("Animation " + animationIndex + " input times are invalid");
                     }
                 }
@@ -971,7 +1017,7 @@ public final class GltfLoader {
                         ? readFloatAccessor(sampler.outputAccessor(), 1)
                         : readFloatAccessor(sampler.outputAccessor(), components);
                 int multiplier = sampler.interpolation() == GltfAnimation.Interpolation.CUBICSPLINE ? 3 : 1;
-                if (values.length != sampler.times().length * components * multiplier) {
+                if (values.length != (long) sampler.times().length * components * multiplier) {
                     throw error("Animation " + animationIndex + " output count does not match its input");
                 }
                 channels.add(new GltfAnimation.Channel(
@@ -989,8 +1035,8 @@ public final class GltfLoader {
         for (int skinIndex = 0; skinIndex < definitions.size(); skinIndex++) {
             JsonObject skin = definitions.get(skinIndex).getAsJsonObject();
             JsonArray jointDefinitions = requiredArray(skin, "joints");
-            if (jointDefinitions.size() > 64) {
-                throw error("Skin " + skinIndex + " exceeds the 64-joint GPU limit");
+            if (jointDefinitions.isEmpty() || jointDefinitions.size() > 64) {
+                throw error("Skin " + skinIndex + " must contain between 1 and 64 joints");
             }
             int[] joints = new int[jointDefinitions.size()];
             for (int jointIndex = 0; jointIndex < joints.length; jointIndex++) {
@@ -1026,23 +1072,11 @@ public final class GltfLoader {
     }
 
     private Matrix4f nodeTransform(JsonObject node) {
-        if (node.has("matrix")) {
-            float[] values = floatArray(node, "matrix", null);
-            if (values.length != 16) {
-                throw error("Node matrix must contain sixteen values");
-            }
-            return new Matrix4f().set(values);
+        float[] values = floatArray(node, "matrix", null);
+        if (values.length != 16) {
+            throw error("Node matrix must contain sixteen values");
         }
-        float[] translation = floatArray(node, "translation", new float[]{0.0F, 0.0F, 0.0F});
-        float[] rotation = floatArray(node, "rotation", new float[]{0.0F, 0.0F, 0.0F, 1.0F});
-        float[] scale = floatArray(node, "scale", new float[]{1.0F, 1.0F, 1.0F});
-        if (translation.length != 3 || rotation.length != 4 || scale.length != 3) {
-            throw error("Node translation, rotation, or scale has an invalid component count");
-        }
-        return new Matrix4f()
-                .translation(translation[0], translation[1], translation[2])
-                .rotate(new Quaternionf(rotation[0], rotation[1], rotation[2], rotation[3]))
-                .scale(scale[0], scale[1], scale[2]);
+        return new Matrix4f().set(values);
     }
 
     private ResourceLocation registerEmbeddedTexture(int index, GltfImageData image, GltfImageData fallback) {
@@ -1053,19 +1087,7 @@ public final class GltfLoader {
     }
 
     private boolean isKtx2(byte[] bytes, String mimeType) {
-        byte[] identifier = new byte[]{(byte) 0xAB, 0x4B, 0x54, 0x58, 0x20, 0x32, 0x30, (byte) 0xBB, 0x0D, 0x0A, 0x1A, 0x0A};
-        if ("image/ktx2".equalsIgnoreCase(mimeType)) {
-            return true;
-        }
-        if (bytes.length < identifier.length) {
-            return false;
-        }
-        for (int index = 0; index < identifier.length; index++) {
-            if (bytes[index] != identifier[index]) {
-                return false;
-            }
-        }
-        return true;
+        return "image/ktx2".equalsIgnoreCase(mimeType) || KtxImage.hasIdentifier(bytes);
     }
 
     private byte[] loadUriBytes(String uri) {
@@ -1210,18 +1232,21 @@ public final class GltfLoader {
         return new ParsedContainer(new String(bytes, StandardCharsets.UTF_8), null);
     }
 
-    private void verifyAsset() {
+    private boolean verifyAsset() {
         JsonObject asset = requiredObject(root, "asset");
         String version = requiredString(asset, "version");
         if (!version.startsWith("2.")) {
             throw error("Only glTF 2.x assets are supported, found " + version);
         }
+        boolean requiresMeshopt = false;
         for (JsonElement extension : array(root, "extensionsRequired")) {
             String name = extension.getAsString();
             if (!SUPPORTED_EXTENSIONS.contains(name)) {
                 throw error("Required glTF extension is not supported: " + name);
             }
+            requiresMeshopt |= MESHOPT.equals(name);
         }
+        return requiresMeshopt;
     }
 
     private void validateReadRange(byte[] buffer, BufferView view, int accessorOffset, int count,
@@ -1283,7 +1308,7 @@ public final class GltfLoader {
         if (source.length < 3) {
             return new int[0];
         }
-        int[] result = new int[(source.length - 2) * 3];
+        int[] result = new int[checkedArrayLength(source.length - 2, 3, Integer.BYTES, "Triangulated indices")];
         int output = 0;
         if (mode == 5) {
             for (int index = 0; index < source.length - 2; index++) {
@@ -1370,12 +1395,6 @@ public final class GltfLoader {
         }
     }
 
-    private GltfMaterial defaultMaterial() {
-        return new GltfMaterial(null, null, null, null, null,
-                1.0F, 1.0F, 1.0F, 1.0F, 1.0F, 1.0F, 1.0F, 1.0F,
-                0.0F, 0.0F, 0.0F, GltfMaterial.AlphaMode.OPAQUE, 0.5F, false, false);
-    }
-
     private JsonArray array(JsonObject object, String name) {
         return object.has(name) ? object.getAsJsonArray(name) : new JsonArray();
     }
@@ -1452,6 +1471,9 @@ public final class GltfLoader {
     }
 
     private record ParsedContainer(String json, byte[] binaryChunk) {
+    }
+
+    private record BufferData(byte[] bytes, int length) {
     }
 
     private record BufferView(int buffer, int byteOffset, int byteLength, int byteStride) {

@@ -1,0 +1,43 @@
+name: Packaged Forge smoke test
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.8'
+      - name: Build and run Java tests
+        run: gradle --no-daemon build
+      - name: Install the client test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb xauth libgl1-mesa-dri libglx-mesa0
+          python -m pip install 'minecraft-launcher-lib==8.0'
+      - name: Test the reobfuscated JAR in Forge
+        env:
+          LIBGL_ALWAYS_SOFTWARE: '1'
+        run: |
+          version="$(sed -n 's/^mod_version=//p' gradle.properties | tr -d '\r')"
+          minecraft="$(sed -n 's/^minecraft_version=//p' gradle.properties | tr -d '\r')"
+          forge="$(sed -n 's/^forge_version=//p' gradle.properties | tr -d '\r')"
+          xvfb-run -a python -u scripts/packaged-smoke.py \
+            --jar "build/libs/gltf_renderer_api-${version}.jar" --minecraft "$minecraft" --forge "$forge"

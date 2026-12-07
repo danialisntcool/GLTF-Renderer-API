@@ -14,6 +14,7 @@ import me.danialisntcool.gltfapi.client.gltf.GltfRenderMetrics;
 import me.danialisntcool.gltfapi.client.gltf.GltfRenderer;
 import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.LightTexture;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.texture.OverlayTexture;
@@ -21,7 +22,6 @@ import net.minecraft.commands.Commands;
 import net.minecraft.commands.arguments.ResourceLocationArgument;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
-import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.client.event.RegisterClientCommandsEvent;
 import net.minecraftforge.client.event.RenderLevelStageEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
@@ -70,19 +70,24 @@ public final class GltfBenchmark {
         if (active == null || event.getStage() != RenderLevelStageEvent.Stage.AFTER_ENTITIES) {
             return;
         }
+        if (Minecraft.getInstance().level != active.level) {
+            session = null;
+            return;
+        }
         long frameStart = System.nanoTime();
         if (active.firstFrameNanos == 0L) {
             active.firstFrameNanos = frameStart;
             active.lastFrameNanos = frameStart;
         }
         long elapsed = frameStart - active.firstFrameNanos;
-        if (elapsed >= WARMUP_NANOS) {
+        boolean measuring = elapsed >= WARMUP_NANOS;
+        if (measuring) {
             active.addFrame(frameStart - active.lastFrameNanos);
         }
         active.lastFrameNanos = frameStart;
-        GltfRenderMetrics.Snapshot before = GltfRenderMetrics.snapshot();
+        GltfRenderMetrics.Snapshot before = measuring ? GltfRenderMetrics.snapshot() : null;
         renderGrid(active, event);
-        if (elapsed >= WARMUP_NANOS) {
+        if (measuring) {
             active.renderNanos += System.nanoTime() - frameStart;
             active.addMetrics(GltfRenderMetrics.snapshot().minus(before));
         }
@@ -97,17 +102,15 @@ public final class GltfBenchmark {
 
     private int start(ResourceLocation location, int instances, int seconds, GltfRenderMode mode) {
         GltfModelHandle model = GltfApi.model(location);
-        if (!GltfApi.isLoaded(model)) {
+        GltfModelStatistics statistics = GltfApi.statistics(model).orElse(null);
+        if (statistics == null) {
             message("Model is not loaded: " + location);
             return 0;
         }
-        GltfModelStatistics statistics = GltfApi.statistics(model).orElseThrow();
-        float width = statistics.maximum().x - statistics.minimum().x;
-        float height = statistics.maximum().y - statistics.minimum().y;
-        float depth = statistics.maximum().z - statistics.minimum().z;
-        float largest = Math.max(width, Math.max(height, depth));
+        Vector3f size = statistics.maximum().sub(statistics.minimum());
+        float largest = Math.max(size.x, Math.max(size.y, size.z));
         float scale = largest > 0.0F ? 1.25F / largest : 1.0F;
-        session = new Session(model, location, instances, seconds * 1_000_000_000L, scale,
+        session = new Session(model, location, Minecraft.getInstance().level, instances, seconds * 1_000_000_000L, scale,
                 statistics.triangles(), new double[Math.max(1024, seconds * 240)], mode);
         message("glTF benchmark warming up for 3 seconds: " + instances + " instances of " + location
                 + " | requested " + mode + " | shaders " + GltfRenderer.isShaderPackInUse());
@@ -143,14 +146,13 @@ public final class GltfBenchmark {
         Minecraft minecraft = Minecraft.getInstance();
         MultiBufferSource.BufferSource buffers = minecraft.renderBuffers().bufferSource();
         Camera camera = event.getCamera();
-        Vec3 cameraPosition = camera.getPosition();
         Vector3f look = camera.getLookVector();
         Vector3f left = camera.getLeftVector();
         Vector3f up = camera.getUpVector();
-        int columns = (int) Math.ceil(Math.sqrt(active.instances * 16.0 / 9.0));
-        int rows = (active.instances + columns - 1) / columns;
+        int columns = active.columns;
+        int rows = active.rows;
         float spacing = 1.65F;
-        float distance = Math.max(8.0F, Math.max(columns, rows) * 1.15F);
+        float distance = active.distance;
         PoseStack poseStack = event.getPoseStack();
         List<GltfRenderRequest> requests = active.requests;
         requests.clear();
@@ -159,14 +161,16 @@ public final class GltfBenchmark {
             int row = index / columns;
             float horizontal = (column - (columns - 1) * 0.5F) * spacing;
             float vertical = ((rows - 1) * 0.5F - row) * spacing;
-            double worldX = cameraPosition.x + look.x * distance + left.x * horizontal + up.x * vertical;
-            double worldY = cameraPosition.y + look.y * distance + left.y * horizontal + up.y * vertical;
-            double worldZ = cameraPosition.z + look.z * distance + left.z * horizontal + up.z * vertical;
             poseStack.pushPose();
-            poseStack.translate(worldX - cameraPosition.x, worldY - cameraPosition.y, worldZ - cameraPosition.z);
-            requests.add(new GltfRenderRequest(active.model, new GltfRenderContext(poseStack, buffers,
-                    LightTexture.FULL_BRIGHT, OverlayTexture.NO_OVERLAY, active.options).withRenderMode(active.mode)));
-            poseStack.popPose();
+            try {
+                poseStack.translate(look.x * distance + left.x * horizontal + up.x * vertical,
+                        look.y * distance + left.y * horizontal + up.y * vertical,
+                        look.z * distance + left.z * horizontal + up.z * vertical);
+                requests.add(new GltfRenderRequest(active.model, new GltfRenderContext(poseStack, buffers,
+                        LightTexture.FULL_BRIGHT, OverlayTexture.NO_OVERLAY, active.options).withRenderMode(active.mode)));
+            } finally {
+                poseStack.popPose();
+            }
         }
         GltfApi.renderBatch(requests);
         buffers.endBatch();
@@ -193,12 +197,12 @@ public final class GltfBenchmark {
         double median = percentile(samples, 0.50);
         double p95 = percentile(samples, 0.95);
         double p99 = percentile(samples, 0.99);
-        double renderMilliseconds = active.renderNanos / 1_000_000.0 / Math.max(1, active.totalRenderedFrames);
+        double renderMilliseconds = active.renderNanos / 1_000_000.0 / active.sampleCount;
         message(String.format(java.util.Locale.ROOT,
                 "glTF benchmark complete | %s | %d instances | %,d triangles/frame | %.1f FPS | avg %.2f ms | median %.2f ms | p95 %.2f ms | p99 %.2f ms | glTF submit %.2f ms/frame",
                 active.location, active.instances, (long) active.instances * active.triangles,
                 fps, average, median, p95, p99, renderMilliseconds));
-        double frames = Math.max(1, active.totalRenderedFrames);
+        double frames = active.sampleCount;
         message(String.format(java.util.Locale.ROOT,
                 "glTF benchmark counters | requested %s | shaders %s | indexed draws %.1f/frame | instanced draws %.1f/frame | indexed/instance uploads %.3f MiB/frame | CPU transformed %,d vertices/frame | bulk/indexed vertices %,d/frame | pose cache hits %.1f/frame | GPU buffer reuses %.1f/frame",
                 active.mode, GltfRenderer.isShaderPackInUse(), active.draws / frames,
@@ -223,16 +227,18 @@ public final class GltfBenchmark {
     private static final class Session {
         private final GltfModelHandle model;
         private final ResourceLocation location;
+        private final ClientLevel level;
         private final int instances;
+        private final int columns;
+        private final int rows;
+        private final float distance;
         private final long durationNanos;
-        private final float scale;
         private final int triangles;
         private final GltfRenderMode mode;
         private final GltfRenderOptions options;
         private final List<GltfRenderRequest> requests;
         private double[] frameMilliseconds;
         private int sampleCount;
-        private int totalRenderedFrames;
         private long firstFrameNanos;
         private long lastFrameNanos;
         private long renderNanos;
@@ -244,13 +250,16 @@ public final class GltfBenchmark {
         private long poseCacheHits;
         private long bufferReuses;
 
-        private Session(GltfModelHandle model, ResourceLocation location, int instances,
+        private Session(GltfModelHandle model, ResourceLocation location, ClientLevel level, int instances,
                         long durationNanos, float scale, int triangles, double[] frameMilliseconds, GltfRenderMode mode) {
             this.model = model;
             this.location = location;
+            this.level = level;
             this.instances = instances;
+            this.columns = (int) Math.ceil(Math.sqrt(instances * 16.0 / 9.0));
+            this.rows = (instances + columns - 1) / columns;
+            this.distance = Math.max(8.0F, Math.max(columns, rows) * 1.15F);
             this.durationNanos = durationNanos;
-            this.scale = scale;
             this.triangles = triangles;
             this.frameMilliseconds = frameMilliseconds;
             this.mode = mode;
@@ -274,7 +283,6 @@ public final class GltfBenchmark {
                 frameMilliseconds = Arrays.copyOf(frameMilliseconds, frameMilliseconds.length * 2);
             }
             frameMilliseconds[sampleCount++] = frameNanos / 1_000_000.0;
-            totalRenderedFrames++;
         }
     }
 }

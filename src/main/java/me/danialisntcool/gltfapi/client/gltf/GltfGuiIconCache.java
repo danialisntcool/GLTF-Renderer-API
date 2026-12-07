@@ -60,11 +60,12 @@ public final class GltfGuiIconCache {
 
     private static boolean renderIcon(GltfModelHandle handle, GltfRenderContext context) {
         RenderSystem.assertOnRenderThread();
-        GltfModel model = GltfModelManager.getInstance().getModel(handle.location()).orElse(null);
+        GltfModel model = GltfModelManager.getInstance().findModel(handle.location());
         float[] color = RenderSystem.getShaderColor();
         if (model == null || !GltfRenderer.isOrthographic(RenderSystem.getProjectionMatrix())
                 || color[0] != 1 || color[1] != 1 || color[2] != 1 || color[3] != 1
-                || GltfRenderer.isRenderingShadowPass()) return false;
+                || GltfRenderer.isRenderingShadowPass()
+                || me.danialisntcool.gltfapi.api.client.GltfMaterialRenderers.find(handle.location()) != null) return false;
         boolean cacheable = model.supportsIconCache(context.options())
                 && me.danialisntcool.gltfapi.client.GltfClientConfig.ICON_CACHE.get();
         Matrix4f view = new Matrix4f(RenderSystem.getModelViewMatrix()).mul(context.poseStack().last().pose());
@@ -79,17 +80,8 @@ public final class GltfGuiIconCache {
                 (int) Math.ceil((rectangle.right - rectangle.left) * screenWidth * 0.5F)));
         int height = Math.max(8, Math.min(ModMetadata.ICON_MAX_RESOLUTION,
                 (int) Math.ceil((rectangle.top - rectangle.bottom) * screenHeight * 0.5F)));
-        Matrix4f linear = new Matrix4f(view).m30(0).m31(0).m32(0);
-        var shader = GltfShaders.bufferedModelShader();
-        RenderSystem.setupShaderLights(shader);
-        var light0 = shader.LIGHT0_DIRECTION.getFloatBuffer();
-        var light1 = shader.LIGHT1_DIRECTION.getFloatBuffer();
-        Key key = new Key(handle.location(), linear, options, context.options().scene(),
-                context.packedLight(), context.packedOverlay(), context.renderMode(), width, height,
-                GltfRenderer.usesBufferedPbr(context.renderMode()),
-                new Vector3f(light0.get(0), light0.get(1), light0.get(2)),
-                new Vector3f(light1.get(0), light1.get(1), light1.get(2)));
-        TextureTarget target = cacheable ? CACHE.get(key) : null;
+        Key key = cacheable ? key(handle, context, view, options, width, height) : null;
+        TextureTarget target = key == null ? null : CACHE.get(key);
         if (target == null) {
             cacheable &= builds < ModMetadata.ICON_BUILDS_PER_FRAME && ModMetadata.ICON_CACHE_ENTRIES > 0
                     && (long) width * height * 8 <= ModMetadata.ICON_CACHE_BYTES;
@@ -104,9 +96,26 @@ public final class GltfGuiIconCache {
         } else {
             GltfRenderMetrics.icon(true);
         }
-        draw(target, rectangle, context.buffers());
-        if (!cacheable) DRAW_TYPES.remove(target);
+        try {
+            draw(target, rectangle, context.buffers());
+        } finally {
+            if (!cacheable) DRAW_TYPES.remove(target);
+        }
         return true;
+    }
+
+    private static Key key(GltfModelHandle handle, GltfRenderContext context,
+                           Matrix4f view, Matrix4f options, int width, int height) {
+        Matrix4f linear = new Matrix4f(view).m30(0).m31(0).m32(0);
+        var shader = GltfShaders.bufferedModelShader();
+        RenderSystem.setupShaderLights(shader);
+        var light0 = shader.LIGHT0_DIRECTION.getFloatBuffer();
+        var light1 = shader.LIGHT1_DIRECTION.getFloatBuffer();
+        return new Key(handle.location(), linear, options, context.options().scene(),
+                context.packedLight(), context.packedOverlay(), context.renderMode(), width, height,
+                GltfRenderer.usesBufferedPbr(context.renderMode()),
+                new Vector3f(light0.get(0), light0.get(1), light0.get(2)),
+                new Vector3f(light1.get(0), light1.get(1), light1.get(2)));
     }
 
     static Rectangle project(GltfBounds bounds, Matrix4f mvp) {

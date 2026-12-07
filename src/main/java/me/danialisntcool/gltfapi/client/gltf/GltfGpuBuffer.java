@@ -34,7 +34,12 @@ final class GltfGpuBuffer implements AutoCloseable {
 
     GltfGpuBuffer(VertexFormat format, BufferBuilder.RenderedBuffer rendered, int[] indices) {
         this.format = format;
-        upload(rendered, indices);
+        try {
+            upload(rendered, indices);
+        } catch (RuntimeException | LinkageError exception) {
+            close();
+            throw exception;
+        }
     }
 
     GltfGpuBuffer(VertexFormat format) {
@@ -93,10 +98,10 @@ final class GltfGpuBuffer implements AutoCloseable {
     void updateIndices(int[] indices) {
         RenderSystem.assertOnRenderThreadOrInit();
         int previousVao = GL11.glGetInteger(GL30.GL_VERTEX_ARRAY_BINDING);
-        GlStateManager._glBindVertexArray(arrayObjectId);
-        GlStateManager._glBindBuffer(34963, indexBufferId);
         ByteBuffer indexData = indexData(indices);
         try {
+            GlStateManager._glBindVertexArray(arrayObjectId);
+            GlStateManager._glBindBuffer(GL15.GL_ELEMENT_ARRAY_BUFFER, indexBufferId);
             GlStateManager._glBufferData(34963, indexData, 35048);
         } finally {
             MemoryUtil.memFree(indexData);

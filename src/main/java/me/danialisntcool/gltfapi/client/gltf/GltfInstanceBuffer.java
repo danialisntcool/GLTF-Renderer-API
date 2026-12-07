@@ -36,8 +36,9 @@ final class GltfInstanceBuffer {
         if ((long) size * Float.BYTES > me.danialisntcool.gltfapi.generated.ModMetadata.STAGING_BYTES)
             throw new IllegalArgumentException("Instance upload exceeds the staging buffer limit");
         if (staging == null || staging.capacity() < size) {
+            FloatBuffer replacement = MemoryUtil.memAllocFloat(Math.max(size, 4096));
             if (staging != null) MemoryUtil.memFree(staging);
-            staging = MemoryUtil.memAllocFloat(Math.max(size, 4096));
+            staging = replacement;
         }
         staging.clear().put(values, offset, size).flip();
         int previousBuffer = GL11.glGetInteger(GL31.GL_TEXTURE_BUFFER);

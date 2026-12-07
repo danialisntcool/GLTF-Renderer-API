@@ -47,7 +47,7 @@ public final class GltfWorldQueue {
     }
 
     public static boolean submit(GltfModelHandle handle, GltfRenderContext context) {
-        GltfModel model = GltfModelManager.getInstance().getModel(handle.location()).orElse(null);
+        GltfModel model = GltfModelManager.getInstance().findModel(handle.location());
         if (model == null) return false;
         if (!collecting || frustum == null || camera == null || flushing || !GltfClientConfig.WORLD_BATCHING.get()
                 || GltfRenderer.isRenderingShadowPass() || model.hasBlendedPrimitives()
@@ -95,8 +95,12 @@ public final class GltfWorldQueue {
                     GltfApi.renderBatch(entry.getValue());
                 }
             } finally {
-                if (previousState != null) GltfShaderPackCompat.applyEntityState(previousState);
-                com.mojang.blaze3d.platform.GlStateManager._glBindFramebuffer(org.lwjgl.opengl.GL30.GL_DRAW_FRAMEBUFFER, previousTarget);
+                try {
+                    if (previousState != null) GltfShaderPackCompat.applyEntityState(previousState);
+                } finally {
+                    com.mojang.blaze3d.platform.GlStateManager._glBindFramebuffer(
+                            org.lwjgl.opengl.GL30.GL_DRAW_FRAMEBUFFER, previousTarget);
+                }
             }
         } finally {
             releaseRequests();

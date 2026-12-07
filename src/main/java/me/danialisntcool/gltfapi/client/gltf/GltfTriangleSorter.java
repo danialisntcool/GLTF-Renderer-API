@@ -1,6 +1,7 @@
 package me.danialisntcool.gltfapi.client.gltf;
 
 import it.unimi.dsi.fastutil.ints.IntArrays;
+import it.unimi.dsi.fastutil.ints.IntComparator;
 import org.joml.Matrix4f;
 import org.joml.Vector3f;
 
@@ -9,6 +10,7 @@ final class GltfTriangleSorter {
     private final int[] triangles;
     private final int[] sorted;
     private final float[] distances;
+    private final IntComparator byDistance = this::compareTriangles;
     private final float[] centers;
     private final Vector3f center = new Vector3f();
     private final Matrix4f lastPose = new Matrix4f();
@@ -24,6 +26,9 @@ final class GltfTriangleSorter {
     }
 
     int[] sort(Matrix4f pose, float[] positions) {
+        if (triangles.length <= 1) {
+            return source;
+        }
         boolean changed = positions != lastPositions;
         if (valid && !changed && lastPose.equals(pose)) {
             return sorted;
@@ -48,10 +53,7 @@ final class GltfTriangleSorter {
             distances[triangle] = center.lengthSquared();
             triangles[triangle] = triangle;
         }
-        IntArrays.quickSort(triangles, (left, right) -> {
-            int distance = Float.compare(distances[right], distances[left]);
-            return distance != 0 ? distance : Integer.compare(left, right);
-        });
+        IntArrays.quickSort(triangles, byDistance);
         for (int triangle = 0; triangle < triangles.length; triangle++) {
             System.arraycopy(source, triangles[triangle] * 3, sorted, triangle * 3, 3);
         }
@@ -59,5 +61,10 @@ final class GltfTriangleSorter {
         lastPose.set(pose);
         valid = true;
         return sorted;
+    }
+
+    private int compareTriangles(int left, int right) {
+        int distance = Float.compare(distances[right], distances[left]);
+        return distance != 0 ? distance : Integer.compare(left, right);
     }
 }

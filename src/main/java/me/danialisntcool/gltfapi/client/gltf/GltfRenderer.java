@@ -419,6 +419,9 @@ public final class GltfRenderer {
 
     static GltfDeformedGeometry deformedGeometry(GltfModel model, GltfRenderState state,
                                                   GltfPrimitive primitive) {
+        if (primitive.skinIndex() < 0 && primitive.morphTargetCount() == 0) {
+            return primitive.baseGeometry();
+        }
         GltfDeformedGeometry cached = state.cachedDeformedGeometry(primitive);
         if (cached != null) {
             return cached;
@@ -433,7 +436,7 @@ public final class GltfRenderer {
     static GltfDeformedGeometry deformGeometry(GltfPrimitive primitive, float[] skinMatrixValues,
                                                         float[] morphWeights) {
         if (skinMatrixValues == null && primitive.morphTargetCount() == 0) {
-            return new GltfDeformedGeometry(primitive.positions(), primitive.normals());
+            return primitive.baseGeometry();
         }
         float[] positions = primitive.positions().clone();
         float[] normals = primitive.normals().clone();
@@ -559,8 +562,8 @@ public final class GltfRenderer {
             return;
         }
         int minFilter = sampler.minFilter();
-        if (Minecraft.getInstance().getTextureManager().getTexture(location) instanceof KtxTexture ktx
-                && !ktx.hasMipmaps()) {
+        if (Minecraft.getInstance().getTextureManager().getTexture(location) instanceof GltfUploadedTexture uploaded
+                && !uploaded.hasMipmaps()) {
             minFilter = switch (minFilter) {
                 case 9984, 9986 -> 9728;
                 case 9985, 9987 -> 9729;
@@ -600,7 +603,7 @@ public final class GltfRenderer {
 
     private static boolean decodesSrgb(GltfTextureInfo texture) {
         return texture != null && Minecraft.getInstance().getTextureManager().getTexture(texture.texture())
-                instanceof KtxTexture ktx && ktx.decodesSrgb();
+                instanceof GltfUploadedTexture uploaded && uploaded.decodesSrgb();
     }
 
     private static void setTextureTransform(ShaderInstance shader, String prefix, GltfTextureInfo texture) {

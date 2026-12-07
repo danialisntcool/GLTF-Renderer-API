@@ -1,6 +1,7 @@
 package me.danialisntcool.gltfapi.api.client.render;
 
 import com.mojang.blaze3d.vertex.PoseStack;
+import me.danialisntcool.gltfapi.api.client.GltfAnimationLod;
 import me.danialisntcool.gltfapi.api.client.GltfApi;
 import me.danialisntcool.gltfapi.api.client.GltfModelHandle;
 import me.danialisntcool.gltfapi.api.client.GltfRenderContext;
@@ -30,12 +31,25 @@ public abstract class GltfEntityRenderer<T extends Entity> extends EntityRendere
                 buffers,
                 packedLight,
                 net.minecraft.client.renderer.texture.OverlayTexture.NO_OVERLAY,
-                renderOptions(entity, yaw, partialTick)));
+                sampledOptions(entity, yaw, partialTick)));
         super.render(entity, yaw, partialTick, poseStack, buffers, packedLight);
     }
 
     protected GltfRenderOptions renderOptions(T entity, float yaw, float partialTick) {
         return GltfRenderOptions.DEFAULT;
+    }
+
+    protected GltfAnimationLod animationLod(T entity) {
+        return GltfAnimationLod.FULL_RATE;
+    }
+
+    private GltfRenderOptions sampledOptions(T entity, float yaw, float partialTick) {
+        GltfRenderOptions options = renderOptions(entity, yaw, partialTick);
+        GltfAnimationLod lod = animationLod(entity);
+        if (lod == GltfAnimationLod.FULL_RATE || options.animation() == null) {
+            return options;
+        }
+        return lod.sample(options, Math.sqrt(entityRenderDispatcher.distanceToSqr(entity)));
     }
 
     @Override
@@ -45,7 +59,7 @@ public abstract class GltfEntityRenderer<T extends Entity> extends EntityRendere
         if (entity.noCulling || me.danialisntcool.gltfapi.client.gltf.GltfRenderer.isRenderingShadowPass()) return true;
         float partial = net.minecraft.client.Minecraft.getInstance().getFrameTime();
         float yaw = net.minecraft.util.Mth.rotLerp(partial, entity.yRotO, entity.getYRot());
-        GltfRenderOptions options = renderOptions(entity, yaw, partial);
+        GltfRenderOptions options = sampledOptions(entity, yaw, partial);
         var offset = getRenderOffset(entity, partial);
         org.joml.Matrix4f world = new org.joml.Matrix4f().translation(
                 (float) (net.minecraft.util.Mth.lerp(partial, entity.xOld, entity.getX()) + offset.x),

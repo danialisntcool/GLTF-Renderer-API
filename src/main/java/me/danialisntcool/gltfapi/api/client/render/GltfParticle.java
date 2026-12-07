@@ -47,9 +47,12 @@ public abstract class GltfParticle extends Particle {
         if (billboard()) {
             poseStack.mulPose(camera.rotation());
         }
-        GltfApi.render(model, new GltfRenderContext(poseStack, BUFFERS, getLightColor(partialTick),
-                OverlayTexture.NO_OVERLAY, renderOptions(partialTick)));
-        BUFFERS.endBatch();
+        try {
+            GltfApi.render(model, new GltfRenderContext(poseStack, BUFFERS, getLightColor(partialTick),
+                    OverlayTexture.NO_OVERLAY, renderOptions(partialTick)));
+        } finally {
+            BUFFERS.endBatch();
+        }
     }
 
     @Override

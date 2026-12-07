@@ -24,25 +24,17 @@ public record GltfBounds(Vector3f minimum, Vector3f maximum) {
     }
 
     public GltfBounds inflated(float amount) {
-        if (amount < 0.0F) {
-            throw new IllegalArgumentException("Bounds inflation cannot be negative");
+        if (!Float.isFinite(amount) || amount < 0.0F) {
+            throw new IllegalArgumentException("Bounds inflation must be finite and non-negative");
         }
         return new GltfBounds(new Vector3f(minimum).sub(amount, amount, amount),
                 new Vector3f(maximum).add(amount, amount, amount));
     }
 
     public AABB transformed(Matrix4fc transform) {
-        Vector3f transformedMinimum = new Vector3f(Float.POSITIVE_INFINITY);
-        Vector3f transformedMaximum = new Vector3f(Float.NEGATIVE_INFINITY);
-        Vector3f corner = new Vector3f();
-        for (int bits = 0; bits < 8; bits++) {
-            corner.set((bits & 1) == 0 ? minimum.x : maximum.x,
-                    (bits & 2) == 0 ? minimum.y : maximum.y,
-                    (bits & 4) == 0 ? minimum.z : maximum.z);
-            transform.transformPosition(corner);
-            transformedMinimum.min(corner);
-            transformedMaximum.max(corner);
-        }
+        Vector3f transformedMinimum = new Vector3f();
+        Vector3f transformedMaximum = new Vector3f();
+        transform.transformAab(minimum, maximum, transformedMinimum, transformedMaximum);
         return new AABB(transformedMinimum.x, transformedMinimum.y, transformedMinimum.z,
                 transformedMaximum.x, transformedMaximum.y, transformedMaximum.z);
     }

@@ -12,7 +12,6 @@ import net.minecraft.client.renderer.culling.Frustum;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.api.distmarker.OnlyIn;
 import org.joml.Matrix4f;
-import org.joml.Matrix3f;
 import org.slf4j.Logger;
 
 import java.util.Objects;
@@ -103,26 +102,24 @@ public final class GltfApi {
         long start = me.danialisntcool.gltfapi.client.gltf.GltfRenderMetrics.beginSubmission();
         try {
             me.danialisntcool.gltfapi.client.gltf.GltfRenderMetrics.submit();
-            return renderImmediate(handle, context, buffered);
+            GltfModel model = GltfModelManager.getInstance().findModel(handle.location());
+            if (model == null || !isContextVisible(context, model)) {
+                return false;
+            }
+            draw(model, context, buffered, "model ");
+            return true;
         } finally {
             me.danialisntcool.gltfapi.client.gltf.GltfRenderMetrics.endSubmission(start);
         }
     }
 
-    private static boolean renderImmediate(GltfModelHandle handle, GltfRenderContext context, boolean buffered) {
-        Optional<GltfModel> model = GltfModelManager.getInstance().getModel(handle.location());
-        if (model.isEmpty()) {
-            return false;
-        }
-        if (!isContextVisible(context, model.get())) {
-            return false;
-        }
+    private static void draw(GltfModel model, GltfRenderContext context, boolean buffered, String subject) {
         context.poseStack().pushPose();
         try {
             context.options().apply(context.poseStack());
             if (buffered) {
                 GltfRenderer.renderBuffered(
-                        model.get(),
+                        model,
                         context.poseStack(),
                         context.buffers(),
                         context.packedLight(),
@@ -130,7 +127,7 @@ public final class GltfApi {
                         context.options(), context.renderMode());
             } else {
                 GltfRenderer.render(
-                        model.get(),
+                        model,
                         context.poseStack(),
                         context.buffers(),
                         context.packedLight(),
@@ -138,11 +135,10 @@ public final class GltfApi {
                         context.options(), context.renderMode());
             }
         } catch (RuntimeException | LinkageError exception) {
-            throw renderFailure("model " + handle.location(), exception);
+            throw renderFailure(subject + model.location(), exception);
         } finally {
             context.poseStack().popPose();
         }
-        return true;
     }
 
     public static int renderBatch(Iterable<GltfRenderRequest> requests) {
@@ -161,28 +157,28 @@ public final class GltfApi {
             int rendered = 0;
             for (GltfRenderRequest request : requests) {
                 me.danialisntcool.gltfapi.client.gltf.GltfRenderMetrics.submit();
-                Optional<GltfModel> model = GltfModelManager.getInstance().getModel(request.model().location());
-                if (model.isEmpty() || !isContextVisible(request.context(), model.get())) {
+                GltfModel model = GltfModelManager.getInstance().findModel(request.model().location());
+                if (model == null || !isContextVisible(request.context(), model)) {
                     continue;
                 }
                 GltfRenderContext context = request.context();
                 if (!GltfRenderer.usesCompatibilityPath(context.renderMode())) {
-                    if (GltfRenderer.canInstance(model.get())) {
+                    if (GltfRenderer.canInstance(model)) {
                         Matrix4f transform = new Matrix4f(context.poseStack().last().pose())
                                 .mul(context.options().transformationMatrix());
-                        nativeBatch.add(model.get(), transform, context.packedLight(),
+                        nativeBatch.add(model, transform, context.packedLight(),
                                 context.packedOverlay(), context.options());
-                        rendered++;
-                    } else if (renderImmediate(request.model(), context, false)) {
-                        rendered++;
+                    } else {
+                        draw(model, context, false, "model ");
                     }
+                    rendered++;
                     continue;
                 }
                 context.poseStack().pushPose();
                 try {
                     context.options().apply(context.poseStack());
-                    batch.add(model.get(), new Matrix4f(context.poseStack().last().pose()),
-                            new Matrix3f(context.poseStack().last().normal()), context.buffers(),
+                    batch.add(model, context.poseStack().last().pose(),
+                            context.poseStack().last().normal(), context.buffers(),
                             context.packedLight(), context.packedOverlay(), context.options(), context.renderMode());
                 } catch (RuntimeException | LinkageError exception) {
                     throw renderFailure("model " + request.model().location() + " in a batch", exception);
@@ -214,21 +210,7 @@ public final class GltfApi {
         if (!isContextVisible(context, model)) {
             return;
         }
-        context.poseStack().pushPose();
-        try {
-            context.options().apply(context.poseStack());
-            GltfRenderer.render(
-                    model,
-                    context.poseStack(),
-                    context.buffers(),
-                    context.packedLight(),
-                    context.packedOverlay(),
-                    context.options(), context.renderMode());
-        } catch (RuntimeException | LinkageError exception) {
-            throw renderFailure("required model " + handle.location(), exception);
-        } finally {
-            context.poseStack().popPose();
-        }
+        draw(model, context, false, "required model ");
     }
 
     private static boolean isContextVisible(GltfRenderContext context, GltfModel model) {

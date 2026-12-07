@@ -1,17 +1,18 @@
 package me.danialisntcool.gltfapi.client.gltf;
 
+import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
+import me.danialisntcool.gltfapi.api.client.GltfBounds;
 import org.joml.Matrix4f;
 
 import java.util.BitSet;
 import java.util.IdentityHashMap;
 import java.util.Map;
-import me.danialisntcool.gltfapi.api.client.GltfBounds;
 
 final class GltfRenderState {
     private final Matrix4f[] transforms;
     private final BitSet visibleNodes;
     private final float[][] morphWeights;
-    private final Map<GltfPrimitive, float[]> skinMatrices = new IdentityHashMap<>();
+    private Long2ObjectOpenHashMap<float[]> skinMatrices;
     private final Map<GltfPrimitive, GltfDeformedGeometry> deformedGeometry = new IdentityHashMap<>();
     GltfBounds bounds;
 
@@ -33,12 +34,15 @@ final class GltfRenderState {
         return morphWeights;
     }
 
-    float[] cachedSkinMatrices(GltfPrimitive primitive) {
-        return skinMatrices.get(primitive);
+    float[] cachedSkinMatrices(long nodeAndSkin) {
+        return skinMatrices == null ? null : skinMatrices.get(nodeAndSkin);
     }
 
-    void cacheSkinMatrices(GltfPrimitive primitive, float[] matrices) {
-        skinMatrices.put(primitive, matrices);
+    void cacheSkinMatrices(long nodeAndSkin, float[] matrices) {
+        if (skinMatrices == null) {
+            skinMatrices = new Long2ObjectOpenHashMap<>();
+        }
+        skinMatrices.put(nodeAndSkin, matrices);
     }
 
     GltfDeformedGeometry cachedDeformedGeometry(GltfPrimitive primitive) {

@@ -12,6 +12,14 @@ base {
     archivesName = mod_artifact_name
 }
 
+def platform = System.getProperty('os.name').toLowerCase(Locale.ROOT)
+def architecture = System.getProperty('os.arch').toLowerCase(Locale.ROOT)
+def nativeOs = platform.startsWith('windows') ? 'windows' : platform.startsWith('mac') ? 'macos'
+        : platform.startsWith('linux') ? 'linux' : null
+def nativeArch = ['aarch64', 'arm64'].contains(architecture) ? '-arm64'
+        : ['amd64', 'x86_64'].contains(architecture) ? '' : null
+def nativeClassifier = nativeOs != null && nativeArch != null ? "natives-${nativeOs}${nativeArch}" : null
+
 jarJar.enable()
 
 def generatedModMetadata = layout.buildDirectory.dir('generated/sources/modMetadata')
@@ -217,11 +225,13 @@ dependencies {
     // If the group id is "net.minecraft" and the artifact id is one of ["client", "server", "joined"],
     // then special handling is done to allow a setup of a vanilla dependency without the use of an external repository.
     minecraft "net.minecraftforge:forge:${minecraft_version}-${forge_version}"
-    implementation "dev.fileformat:drako:${drako_version}"
-    implementation "org.lwjgl:lwjgl-meshoptimizer:${lwjgl_compression_version}"
-    runtimeOnly "org.lwjgl:lwjgl-meshoptimizer:${lwjgl_compression_version}:natives-windows"
-    implementation "org.lwjgl:lwjgl-ktx:${lwjgl_ktx_version}"
-    runtimeOnly "org.lwjgl:lwjgl-ktx:${lwjgl_ktx_version}:natives-windows"
+    minecraftLibrary "dev.fileformat:drako:${drako_version}"
+    minecraftLibrary("org.lwjgl:lwjgl-meshoptimizer:${lwjgl_compression_version}") { transitive = false }
+    minecraftLibrary("org.lwjgl:lwjgl-ktx:${lwjgl_ktx_version}") { transitive = false }
+    if (nativeClassifier != null) {
+        minecraftLibrary("org.lwjgl:lwjgl-meshoptimizer:${lwjgl_compression_version}:${nativeClassifier}") { transitive = false }
+        minecraftLibrary("org.lwjgl:lwjgl-ktx:${lwjgl_ktx_version}:${nativeClassifier}") { transitive = false }
+    }
     testImplementation "org.junit.jupiter:junit-jupiter:5.10.2"
     jarJar(group: 'dev.fileformat', name: 'drako', version: drako_version_range) {
         transitive = false
@@ -377,7 +387,7 @@ tasks.named('jarJar', Jar).configure {
 tasks.register('ktxDecoderSmoke', JavaExec) {
     dependsOn testClasses
     classpath = sourceSets.test.runtimeClasspath
-    mainClass = 'me.danialisntcool.gltfapi.KtxDecoderSmoke'
+    mainClass = 'me.danialisntcool.gltfapi.client.gltf.KtxDecoderSmoke'
     args providers.gradleProperty('ktx_test_file').getOrElse('')
 }
 

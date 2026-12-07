@@ -19,7 +19,7 @@ import me.danialisntcool.gltfapi.generated.ModMetadata;
 public final class GltfModel implements AutoCloseable {
     private final ResourceLocation location;
     private final List<GltfPrimitive> primitives;
-    private final Map<ResourceLocation, GltfEmbeddedTexture> embeddedTextures;
+    private Map<ResourceLocation, GltfEmbeddedTexture> embeddedTextures;
     private final GltfModelStatistics statistics;
     private final List<GltfNode> nodes;
     private final int[] nodeOrder;
@@ -27,6 +27,9 @@ public final class GltfModel implements AutoCloseable {
     private final BitSet[] sceneMembership;
     private final int defaultScene;
     private final List<GltfAnimation> animations;
+    private final List<String> animationNames;
+    private final List<String> sceneNames;
+    private final List<String> nodeNames;
     private final List<GltfSkin> skins;
     private final Map<String, GltfRenderState> staticRenderStates = new HashMap<>();
     private final Map<PoseKey, GltfRenderState> recentRenderStates = new LinkedHashMap<>(16, 0.75F, true);
@@ -55,6 +58,9 @@ public final class GltfModel implements AutoCloseable {
         this.defaultScene = defaultScene;
         this.animations = List.copyOf(animations);
         this.skins = List.copyOf(skins);
+        this.animationNames = this.animations.stream().map(GltfAnimation::name).toList();
+        this.sceneNames = this.scenes.stream().map(GltfScene::name).toList();
+        this.nodeNames = this.nodes.stream().map(GltfNode::name).toList();
         this.hasBlendedPrimitives = primitives.stream()
                 .anyMatch(primitive -> primitive.material().alphaMode() == GltfMaterial.AlphaMode.BLEND);
         this.hasDeformation = primitives.stream()
@@ -88,15 +94,15 @@ public final class GltfModel implements AutoCloseable {
     }
 
     public List<String> animationNames() {
-        return animations.stream().map(GltfAnimation::name).toList();
+        return animationNames;
     }
 
     public List<String> sceneNames() {
-        return scenes.stream().map(GltfScene::name).toList();
+        return sceneNames;
     }
 
     public List<String> nodeNames() {
-        return nodes.stream().map(GltfNode::name).toList();
+        return nodeNames;
     }
 
     GltfRenderState renderState(String animationName, float animationTime, String sceneName,
@@ -141,11 +147,11 @@ public final class GltfModel implements AutoCloseable {
             poses[index] = nodes.get(index).pose();
         }
         if (animationName != null) {
-            GltfAnimation animation = animations.stream()
-                    .filter(candidate -> candidate.name().equals(animationName))
-                    .findFirst()
-                    .orElseThrow(() -> new IllegalArgumentException(
-                            "Unknown glTF animation '" + animationName + "' in " + location));
+            int index = animationNames.indexOf(animationName);
+            if (index < 0) {
+                throw new IllegalArgumentException("Unknown glTF animation '" + animationName + "' in " + location);
+            }
+            GltfAnimation animation = animations.get(index);
             animation.apply(animationTime, poses);
         }
         Matrix4f[] transforms = new Matrix4f[nodes.size()];
@@ -164,18 +170,12 @@ public final class GltfModel implements AutoCloseable {
     }
 
     private int findScene(String sceneName) {
-        int sceneIndex = defaultScene;
-        if (sceneName != null) {
-            sceneIndex = -1;
-            for (int index = 0; index < scenes.size(); index++) {
-                if (scenes.get(index).name().equals(sceneName)) {
-                    sceneIndex = index;
-                    break;
-                }
-            }
-            if (sceneIndex < 0) {
-                throw new IllegalArgumentException("Unknown glTF scene '" + sceneName + "' in " + location);
-            }
+        if (sceneName == null) {
+            return defaultScene;
+        }
+        int sceneIndex = sceneNames.indexOf(sceneName);
+        if (sceneIndex < 0) {
+            throw new IllegalArgumentException("Unknown glTF scene '" + sceneName + "' in " + location);
         }
         return sceneIndex;
     }
@@ -204,26 +204,29 @@ public final class GltfModel implements AutoCloseable {
     }
 
     float[] skinMatrices(GltfPrimitive primitive, GltfRenderState state) {
-        float[] cached = state.cachedSkinMatrices(primitive);
+        int nodeIndex = primitive.nodeIndex();
+        int skinIndex = primitive.skinIndex();
+        long nodeAndSkin = ((long) nodeIndex << 32) | Integer.toUnsignedLong(skinIndex);
+        float[] cached = state.cachedSkinMatrices(nodeAndSkin);
         if (cached != null) {
             return cached;
         }
-        GltfSkin skin = skins.get(primitive.skinIndex());
-        Matrix4f inverseMeshTransform = new Matrix4f(state.transforms()[primitive.nodeIndex()]).invert();
+        GltfSkin skin = skins.get(skinIndex);
+        Matrix4f inverseMeshTransform = new Matrix4f(state.transforms()[nodeIndex]).invert();
         float[] result = new float[64 * 16];
-        for (int matrixIndex = 0; matrixIndex < 64; matrixIndex++) {
+        for (int matrixIndex = skin.joints().length; matrixIndex < 64; matrixIndex++) {
             result[matrixIndex * 16] = 1.0F;
             result[matrixIndex * 16 + 5] = 1.0F;
             result[matrixIndex * 16 + 10] = 1.0F;
             result[matrixIndex * 16 + 15] = 1.0F;
         }
+        Matrix4f matrix = new Matrix4f();
         for (int jointIndex = 0; jointIndex < skin.joints().length; jointIndex++) {
-            Matrix4f matrix = new Matrix4f(inverseMeshTransform)
-                    .mul(state.transforms()[skin.joints()[jointIndex]])
+            inverseMeshTransform.mul(state.transforms()[skin.joints()[jointIndex]], matrix)
                     .mul(skin.inverseBindMatrices().get(jointIndex));
             matrix.get(result, jointIndex * 16);
         }
-        state.cacheSkinMatrices(primitive, result);
+        state.cacheSkinMatrices(nodeAndSkin, result);
         return result;
     }
 
@@ -233,6 +236,10 @@ public final class GltfModel implements AutoCloseable {
 
     Map<ResourceLocation, GltfEmbeddedTexture> embeddedTextures() {
         return embeddedTextures;
+    }
+
+    void discardEmbeddedTextureData() {
+        embeddedTextures = Map.of();
     }
 
     void upload() {

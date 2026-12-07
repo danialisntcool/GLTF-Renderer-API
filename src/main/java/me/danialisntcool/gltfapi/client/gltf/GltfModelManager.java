@@ -1,33 +1,34 @@
 package me.danialisntcool.gltfapi.client.gltf;
 
-import com.mojang.blaze3d.platform.NativeImage;
 import com.mojang.logging.LogUtils;
 import me.danialisntcool.gltfapi.GltfRendererApi;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.renderer.texture.DynamicTexture;
 import net.minecraft.client.renderer.texture.TextureManager;
-import org.lwjgl.opengl.GL11;
-import org.lwjgl.opengl.GL12;
-import org.lwjgl.opengl.GL30;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.packs.resources.PreparableReloadListener;
 import net.minecraft.server.packs.resources.ResourceManager;
-import net.minecraft.server.packs.resources.SimplePreparableReloadListener;
 import net.minecraft.util.profiling.ProfilerFiller;
 import org.slf4j.Logger;
 
 import java.io.IOException;
-import java.io.ByteArrayInputStream;
+import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.HashSet;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.Executor;
+import java.util.concurrent.atomic.AtomicLong;
 
-public final class GltfModelManager extends SimplePreparableReloadListener<GltfModelManager.ReloadData> {
+public final class GltfModelManager implements PreparableReloadListener {
     private static final Logger LOGGER = LogUtils.getLogger();
     private static final GltfModelManager INSTANCE = new GltfModelManager();
-    private volatile Map<ResourceLocation, GltfModel> models = Map.of();
-    private volatile Map<ResourceLocation, String> failures = Map.of();
+    private static final int PARALLEL_TEXTURE_DECODES = 2;
+
+    private final AtomicLong reloadGeneration = new AtomicLong();
+    private volatile ReloadData current = new ReloadData(Map.of(), Map.of());
     private Set<ResourceLocation> dynamicTextures = Set.of();
 
     private GltfModelManager() {
@@ -38,17 +39,22 @@ public final class GltfModelManager extends SimplePreparableReloadListener<GltfM
     }
 
     public Optional<GltfModel> getModel(ResourceLocation location) {
-        return Optional.ofNullable(models.get(location));
+        return Optional.ofNullable(findModel(location));
+    }
+
+    public GltfModel findModel(ResourceLocation location) {
+        return current.models().get(location);
     }
 
     public Optional<String> getFailure(ResourceLocation location) {
-        return Optional.ofNullable(failures.get(location));
+        return Optional.ofNullable(current.failures().get(location));
     }
 
     public GltfModel requireModel(ResourceLocation location) {
-        GltfModel model = models.get(location);
+        ReloadData snapshot = current;
+        GltfModel model = snapshot.models().get(location);
         if (model == null) {
-            String reason = failures.get(location);
+            String reason = snapshot.failures().get(location);
             String message = reason == null
                     ? "glTF model is not loaded: " + location
                     : "glTF model failed to load: " + location + " | " + reason;
@@ -61,11 +67,20 @@ public final class GltfModelManager extends SimplePreparableReloadListener<GltfM
     }
 
     @Override
-    protected ReloadData prepare(ResourceManager resourceManager, ProfilerFiller profiler) {
+    public CompletableFuture<Void> reload(PreparationBarrier barrier, ResourceManager resources,
+                                          ProfilerFiller prepareProfiler, ProfilerFiller applyProfiler,
+                                          Executor workers, Executor renderThread) {
+        long generation = reloadGeneration.incrementAndGet();
+        return CompletableFuture.supplyAsync(() -> prepare(resources), workers)
+                .thenCompose(barrier::wait)
+                .thenComposeAsync(data -> new ReloadStage(data, generation, workers, renderThread).run(), renderThread);
+    }
+
+    private ReloadData prepare(ResourceManager resourceManager) {
         Map<ResourceLocation, GltfModel> loaded = new HashMap<>();
         Map<ResourceLocation, String> failed = new HashMap<>();
         Set<ResourceLocation> resources = resourceManager.listResources("models/gltf", location -> {
-            String path = location.getPath().toLowerCase(java.util.Locale.ROOT);
+            String path = location.getPath().toLowerCase(Locale.ROOT);
             return path.endsWith(".gltf") || path.endsWith(".glb");
         }).keySet();
         LOGGER.info("Discovered {} glTF model resources", resources.size());
@@ -81,91 +96,143 @@ public final class GltfModelManager extends SimplePreparableReloadListener<GltfM
         return new ReloadData(Map.copyOf(loaded), Map.copyOf(failed));
     }
 
-    @Override
-    protected void apply(ReloadData reloadData, ResourceManager resourceManager,
-                         ProfilerFiller profiler) {
+    private void publish(Map<ResourceLocation, GltfModel> models, Map<ResourceLocation, String> failures,
+                         Map<ResourceLocation, GltfUploadedTexture> textures) {
         TextureManager textureManager = Minecraft.getInstance().getTextureManager();
+        ReloadData previous = current;
+        ReloadData next = new ReloadData(Map.copyOf(models), Map.copyOf(failures));
+        Set<ResourceLocation> previousTextures = dynamicTextures;
+        Set<ResourceLocation> nextTextures = Set.copyOf(textures.keySet());
         GltfRenderer.clearStateCaches();
         textureManager.register(GltfEnvironmentTexture.LOCATION, new GltfEnvironmentTexture());
-        for (GltfModel model : models.values()) {
-            model.close();
-        }
-        for (ResourceLocation texture : dynamicTextures) {
-            textureManager.release(texture);
-        }
-        Set<ResourceLocation> registered = new HashSet<>();
-        Map<ResourceLocation, GltfModel> validModels = new HashMap<>();
-        Map<ResourceLocation, String> failed = new HashMap<>(reloadData.failures());
-        for (Map.Entry<ResourceLocation, GltfModel> entry : reloadData.models().entrySet()) {
-            GltfModel model = entry.getValue();
-            Set<ResourceLocation> modelTextures = new HashSet<>();
-            ResourceLocation currentTexture = null;
-            try {
-                for (var texture : model.embeddedTextures().entrySet()) {
-                    currentTexture = texture.getKey();
-                    registerTexture(textureManager, resourceManager, currentTexture, texture.getValue());
-                    modelTextures.add(currentTexture);
-                }
-                currentTexture = null;
-                model.upload();
-                validModels.put(entry.getKey(), model);
-                registered.addAll(modelTextures);
-            } catch (IOException | RuntimeException | LinkageError exception) {
-                modelTextures.forEach(textureManager::release);
-                model.close();
-                String operation = currentTexture == null ? "upload model to the GPU" : "load texture " + currentTexture;
-                failed.put(entry.getKey(), "Could not " + operation + ": " + exception.getMessage());
-                LOGGER.error("Could not {} for glTF model {}. Support: {}",
-                        operation, entry.getKey(), GltfRendererApi.SUPPORT_URL, exception);
+        textures.forEach(textureManager::register);
+        dynamicTextures = nextTextures;
+        current = next;
+        for (ResourceLocation texture : previousTextures) {
+            if (!nextTextures.contains(texture)) {
+                textureManager.release(texture);
             }
         }
-        dynamicTextures = Set.copyOf(registered);
-        models = Map.copyOf(validModels);
-        failures = Map.copyOf(failed);
+        previous.models().values().forEach(GltfModel::close);
         LOGGER.info("Loaded {} glTF models; {} failed", models.size(), failures.size());
         if (!failures.isEmpty()) {
             LOGGER.warn("Some glTF models failed to load. Support: {}", GltfRendererApi.SUPPORT_URL);
         }
     }
 
-    private void registerTexture(TextureManager textureManager, ResourceManager resources, ResourceLocation location,
-                                 GltfEmbeddedTexture embedded) throws IOException {
-        GltfImageData primary = embedded.primary();
-        if (primary.ktx2()) {
-            try {
-                KtxTexture texture = new KtxTexture(primary.bytes());
-                // TextureManager substitutes its missing texture when load throws IOException.
-                texture.load(resources);
-                textureManager.register(location, texture);
-                return;
-            } catch (IOException | RuntimeException | LinkageError exception) {
-                if (embedded.fallback() == null) {
-                    throw new IOException("KTX2 texture has no usable fallback", exception);
-                }
-                LOGGER.warn("KTX2 texture {} failed; using its glTF fallback source. Support: {}",
-                        location, GltfRendererApi.SUPPORT_URL, exception);
-            }
+    private final class ReloadStage {
+        private final ReloadData data;
+        private final long generation;
+        private final Executor workers;
+        private final Executor renderThread;
+        private final GltfTextureDecoder.Limits limits = GltfTextureDecoder.Limits.currentGpu();
+        private final Map<ResourceLocation, GltfModel> models = new HashMap<>();
+        private final Map<ResourceLocation, GltfUploadedTexture> textures = new HashMap<>();
+        private final Map<ResourceLocation, String> failures;
+
+        ReloadStage(ReloadData data, long generation, Executor workers, Executor renderThread) {
+            this.data = data;
+            this.generation = generation;
+            this.workers = workers;
+            this.renderThread = renderThread;
+            failures = new HashMap<>(data.failures());
         }
-        GltfImageData selected = primary.ktx2() ? embedded.fallback() : primary;
-        NativeImage image = NativeImage.read(new ByteArrayInputStream(selected.bytes()));
-        DynamicTexture texture = null;
-        try {
-            texture = new DynamicTexture(image);
-            texture.bind();
-            GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL12.GL_TEXTURE_MAX_LEVEL,
-                    31 - Integer.numberOfLeadingZeros(Math.max(image.getWidth(), image.getHeight())));
-            GL30.glGenerateMipmap(GL11.GL_TEXTURE_2D);
-            textureManager.register(location, texture);
-        } catch (RuntimeException | LinkageError exception) {
-            if (texture == null) {
-                image.close();
-            } else {
-                texture.close();
+
+        CompletableFuture<Void> run() {
+            // Each lane consumes one decoded image before scheduling its next decode.
+            var lanes = new ArrayList<CompletableFuture<Void>>(PARALLEL_TEXTURE_DECODES);
+            for (int index = 0; index < PARALLEL_TEXTURE_DECODES; index++) {
+                lanes.add(CompletableFuture.completedFuture(null));
             }
-            throw exception;
+            int nextModel = 0;
+            for (GltfModel model : data.models().values()) {
+                int lane = nextModel++ % lanes.size();
+                lanes.set(lane, lanes.get(lane).thenComposeAsync(ignored -> stageModel(model), renderThread));
+            }
+            return CompletableFuture.allOf(lanes.toArray(CompletableFuture<?>[]::new))
+                    .whenCompleteAsync((ignored, failure) -> {
+                        if (failure == null && generation == reloadGeneration.get()) {
+                            publish(models, failures, textures);
+                        } else {
+                            textures.values().forEach(GltfUploadedTexture::close);
+                            models.values().forEach(GltfModel::close);
+                        }
+                    }, renderThread);
+        }
+
+        private CompletableFuture<Void> stageModel(GltfModel model) {
+            if (generation != reloadGeneration.get()) {
+                model.discardEmbeddedTextureData();
+                return CompletableFuture.completedFuture(null);
+            }
+            Map<ResourceLocation, GltfUploadedTexture> staged = new HashMap<>();
+            CompletableFuture<Void> ready = CompletableFuture.completedFuture(null);
+            for (var texture : model.embeddedTextures().entrySet()) {
+                ready = ready.thenCompose(ignored -> stageTexture(texture.getKey(), texture.getValue())
+                        .exceptionallyCompose(failure -> CompletableFuture.failedFuture(
+                                new IOException("Could not load texture " + texture.getKey()
+                                        + ": " + cause(failure).getMessage(), cause(failure)))))
+                        .thenAccept(uploaded -> staged.put(texture.getKey(), uploaded));
+            }
+            return ready.thenRunAsync(model::upload, renderThread).handleAsync((ignored, failure) -> {
+                model.discardEmbeddedTextureData();
+                if (failure == null) {
+                    models.put(model.location(), model);
+                    textures.putAll(staged);
+                } else {
+                    staged.values().forEach(GltfUploadedTexture::close);
+                    model.close();
+                    Throwable reason = cause(failure);
+                    String message = reason.getMessage();
+                    failures.put(model.location(), message != null ? message : reason.getClass().getSimpleName());
+                    LOGGER.error("Could not prepare glTF model {}. Support: {}", model.location(),
+                            GltfRendererApi.SUPPORT_URL, reason);
+                }
+                return null;
+            }, renderThread);
+        }
+
+        private CompletableFuture<GltfUploadedTexture> stageTexture(ResourceLocation location,
+                                                                     GltfEmbeddedTexture embedded) {
+            var primary = stageTexture(embedded.primary());
+            if (embedded.fallback() == null) {
+                return primary;
+            }
+            return primary.exceptionallyCompose(failure -> {
+                LOGGER.warn("KTX2 texture {} failed; using its glTF fallback source. Support: {}",
+                        location, GltfRendererApi.SUPPORT_URL, cause(failure));
+                return stageTexture(embedded.fallback());
+            });
+        }
+
+        private CompletableFuture<GltfUploadedTexture> stageTexture(GltfImageData source) {
+            return CompletableFuture.supplyAsync(() -> {
+                try {
+                    return GltfTextureDecoder.decode(source, limits);
+                } catch (IOException failure) {
+                    throw new CompletionException(failure);
+                }
+            }, workers).thenCompose(decoded -> {
+                try {
+                    return CompletableFuture.supplyAsync(() -> {
+                        try (decoded) {
+                            return GltfTextureDecoder.upload(decoded);
+                        } catch (IOException failure) {
+                            throw new CompletionException(failure);
+                        }
+                    }, renderThread);
+                } catch (RuntimeException failure) {
+                    decoded.close();
+                    throw failure;
+                }
+            });
         }
     }
 
-    record ReloadData(Map<ResourceLocation, GltfModel> models, Map<ResourceLocation, String> failures) {
+    private static Throwable cause(Throwable failure) {
+        return failure instanceof CompletionException && failure.getCause() != null ? failure.getCause() : failure;
+    }
+
+    private record ReloadData(Map<ResourceLocation, GltfModel> models, Map<ResourceLocation, String> failures) {
     }
 }

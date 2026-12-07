@@ -45,23 +45,20 @@
           <h2>Set up the dependency</h2>
           <p>Use Forge 47 and Java 17. Install the library wherever your mod or modpack requires it. The library registers its demo block and entity on both sides. Call <code>me.danialisntcool.gltfapi.api.client</code> only from code that loads on the physical client.</p>
           <h3>ForgeGradle</h3>
-          <p>This example pins the <a href="https://www.curseforge.com/minecraft/mc-mods/gltf-renderer-api/files/9119214">published beta.6 runtime</a>.</p>
+          <p>Download the <a href="https://github.com/danialisntcool/GLTF-Renderer-API/releases/download/v1.0.0R/gltf_renderer_api-1.0.0R.jar">1.0.0R runtime JAR</a> and put it in your project's <code>libs/</code> directory. Add it to your ForgeGradle project as a local mod dependency.</p>
           <pre tabindex="0" aria-label="ForgeGradle dependency"><code>repositories {
-    maven {
-        url = "https://cursemaven.com"
-        content { includeGroup("curse.maven") }
-    }
+    flatDir { dirs "libs" }
 }
 
 dependencies {
-    implementation fg.deobf("curse.maven:gltf-renderer-api-1672223:9119214")
+    implementation fg.deobf("local:gltf_renderer_api:1.0.0R")
 }</code></pre>
           <h3>Declare a required dependency</h3>
           <p>In <code>META-INF/mods.toml</code>, replace <code>yourmod</code> with your mod ID. Use <code>CLIENT</code> when the dependency is required only by client code. Use <code>BOTH</code> if your mod requires its presence on both sides.</p>
           <pre tabindex="0" aria-label="Forge dependency metadata"><code>[[dependencies.yourmod]]
 modId="gltf_renderer_api"
 mandatory=true
-versionRange="[1.0.0-beta.6,)"
+versionRange="[1.0.0R,)"
 ordering="AFTER"
 side="CLIENT"</code></pre>
           <p>For Forge’s registration and classloading guidance, see <a href="https://docs.minecraftforge.net/en/1.20.1/concepts/sides/">Sides in Forge 1.20.1</a>.</p>
@@ -120,12 +117,20 @@ final class RobotRender {
 GltfApi.render(ROBOT, context.withOptions(options));</code></pre>
           <p>Use <code>withTransform(translation, rotation, scale)</code> for per-draw placement and <code>withNodeRotationOffsets(offsets)</code> for live relative node rotations. An offset assigned by node index takes precedence over an offset assigned by name.</p>
           <p>Use <code>GltfApi.bounds(handle, options)</code> for posed, model-space bounds. Pass <code>context.withCulling(frustum, modelToWorld)</code> when you have a world-space frustum and the base transform. The API applies the options transform itself. For level of detail, use <code>GltfLodGroup</code> with ascending <code>GltfLodLevel</code> distances and call <code>GltfApi.renderLod</code>.</p>
+          <p>To reduce distant animation work, keep a <code>GltfAnimationLod</code> policy in your renderer. Override <code>GltfEntityRenderer.animationLod(entity)</code> to use it for both culling and drawing. In a custom renderer, sample the options once and pass them to both calls.</p>
+          <pre tabindex="0" aria-label="Animation level of detail example"><code>private static final GltfAnimationLod DISTANT_ANIMATION =
+        new GltfAnimationLod(32, 10);
+
+// In a custom render callback
+GltfRenderOptions sampled = DISTANT_ANIMATION.sample(options, cameraDistance);
+GltfApi.renderWorld(ROBOT, context.withOptions(sampled));</code></pre>
+          <p>This example samples at full rate within 32 blocks and at 10 samples per animation second farther away. Animation LOD is opt-in and works independently of mesh LOD.</p>
         </section>
         <section id="pipeline">
           <h2>How rendering works</h2>
           <ol>
             <li>Client resource reload discovers <code>.gltf</code> and <code>.glb</code> under <code>models/gltf</code> in enabled resource packs. It parses buffers, geometry, materials, node hierarchies and animation data.</li>
-            <li>The reload applies textures and uploads geometry on the client render thread. Model handles resolve by resource ID, so renderers can keep using them after a reload.</li>
+            <li>The client decodes images and transcodes BasisU on reload workers. The render thread uploads textures and geometry, then swaps in the new models. Texture limits cover decoded size as well as the GPU dimension limit.</li>
             <li>Each submission resolves its scene and pose, then chooses the native indexed path or the buffered compatibility path. Opaque work can reuse buffers or batch compatible draws. Blended primitives use separate ordering.</li>
           </ol>
           <dl>

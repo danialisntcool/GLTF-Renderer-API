@@ -16,6 +16,7 @@ import me.danialisntcool.gltfapi.api.client.GltfBounds;
 public final class GltfPrimitive implements AutoCloseable {
     private final float[] positions;
     private final float[] normals;
+    private final GltfDeformedGeometry baseGeometry;
     private final float[] textureCoordinates;
     private final float[] secondaryTextureCoordinates;
     private final float[] colors;
@@ -48,6 +49,7 @@ public final class GltfPrimitive implements AutoCloseable {
                          List<Matrix4f> instances) {
         this.positions = positions;
         this.normals = normals;
+        this.baseGeometry = new GltfDeformedGeometry(positions, normals);
         this.textureCoordinates = textureCoordinates;
         this.secondaryTextureCoordinates = secondaryTextureCoordinates;
         this.colors = colors;
@@ -104,6 +106,10 @@ public final class GltfPrimitive implements AutoCloseable {
 
     public float[] normals() {
         return normals;
+    }
+
+    GltfDeformedGeometry baseGeometry() {
+        return baseGeometry;
     }
 
     public float[] textureCoordinates() {

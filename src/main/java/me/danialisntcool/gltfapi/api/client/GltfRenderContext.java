@@ -94,4 +94,8 @@ public final class GltfRenderContext {
     public Matrix4f modelToWorld() {
         return modelToWorld == null ? null : new Matrix4f(modelToWorld);
     }
+
+    GltfRenderContext snapshot(PoseStack pose, GltfRenderOptions options) {
+        return new GltfRenderContext(pose, buffers, packedLight, packedOverlay, options, frustum, modelToWorld, renderMode);
+    }
 }

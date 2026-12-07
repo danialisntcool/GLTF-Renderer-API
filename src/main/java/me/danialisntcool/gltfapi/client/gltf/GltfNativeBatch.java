@@ -16,6 +16,7 @@ public final class GltfNativeBatch implements AutoCloseable {
     private static final java.util.ArrayDeque<FloatArrayList> POOL = new java.util.ArrayDeque<>();
     private static long retainedBytes;
     private final Map<Key, FloatArrayList> groups = new LinkedHashMap<>();
+    private final Matrix4f basePose = new Matrix4f();
     private final Matrix4f pose = new Matrix4f();
     private final Matrix3f normal = new Matrix3f();
     private final float[] instance = new float[32];
@@ -26,13 +27,15 @@ public final class GltfNativeBatch implements AutoCloseable {
                 options.scene(), options.nodeRotationOffsets());
         for (GltfPrimitive primitive : model.primitives()) {
             if (!state.visibleNodes().get(primitive.nodeIndex())) continue;
-            FloatArrayList data = groups.computeIfAbsent(new Key(model, state, primitive), ignored -> acquire());
+            Key key = new Key(model, state, primitive);
+            FloatArrayList data = groups.computeIfAbsent(key, ignored -> acquire());
+            basePose.set(modelView).mul(state.transforms()[primitive.nodeIndex()]);
             for (Matrix4f local : primitive.instances()) {
                 if ((long) (packedFloats + 32) * Float.BYTES > ModMetadata.STAGING_BYTES) {
                     flush();
-                    data = groups.computeIfAbsent(new Key(model, state, primitive), ignored -> acquire());
+                    data = groups.computeIfAbsent(key, ignored -> acquire());
                 }
-                pose.set(modelView).mul(state.transforms()[primitive.nodeIndex()]).mul(local);
+                pose.set(basePose).mul(local);
                 pack(pose, light, overlay, instance, normal);
                 data.addElements(data.size(), instance);
                 packedFloats += 32;
@@ -60,13 +63,13 @@ public final class GltfNativeBatch implements AutoCloseable {
             RenderSystem.setShader(GltfShaders::modelShader);
             var shader = GltfShaders.modelShader();
             Matrix4f identity = new Matrix4f();
+            int chunkSize = Math.min(GltfInstanceBuffer.maxInstances(),
+                    Math.max(1, ModMetadata.STAGING_BYTES / 128)) * 32;
             try {
                 for (Map.Entry<Key, FloatArrayList> entry : groups.entrySet()) {
                     Key key = entry.getKey();
                     GltfRenderer.configureNativeShader(key.model(), key.state(), key.primitive(), 0, 0);
                     shader.getUniform("HasInstances").set(1);
-                    int chunkSize = Math.min(GltfInstanceBuffer.maxInstances(),
-                            Math.max(1, ModMetadata.STAGING_BYTES / 128)) * 32;
                     for (int first = 0; first < entry.getValue().size(); first += chunkSize) {
                         int size = Math.min(chunkSize, entry.getValue().size() - first);
                         int texture = GltfInstanceBuffer.upload(entry.getValue().elements(), first, size);
