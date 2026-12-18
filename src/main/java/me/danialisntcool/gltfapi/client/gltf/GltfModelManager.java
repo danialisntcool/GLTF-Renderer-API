@@ -194,18 +194,18 @@ public final class GltfModelManager implements PreparableReloadListener {
 
         private CompletableFuture<GltfUploadedTexture> stageTexture(ResourceLocation location,
                                                                      GltfEmbeddedTexture embedded) {
-            var primary = stageTexture(embedded.primary());
+            var primary = stageTexture(embedded.primary(), embedded.sampler());
             if (embedded.fallback() == null) {
                 return primary;
             }
             return primary.exceptionallyCompose(failure -> {
                 LOGGER.warn("KTX2 texture {} failed; using its glTF fallback source. Support: {}",
                         location, GltfRendererApi.SUPPORT_URL, cause(failure));
-                return stageTexture(embedded.fallback());
+                return stageTexture(embedded.fallback(), embedded.sampler());
             });
         }
 
-        private CompletableFuture<GltfUploadedTexture> stageTexture(GltfImageData source) {
+        private CompletableFuture<GltfUploadedTexture> stageTexture(GltfImageData source, GltfSampler sampler) {
             return CompletableFuture.supplyAsync(() -> {
                 try {
                     return GltfTextureDecoder.decode(source, limits);
@@ -216,7 +216,7 @@ public final class GltfModelManager implements PreparableReloadListener {
                 try {
                     return CompletableFuture.supplyAsync(() -> {
                         try (decoded) {
-                            return GltfTextureDecoder.upload(decoded);
+                            return GltfTextureDecoder.upload(decoded, sampler);
                         } catch (IOException failure) {
                             throw new CompletionException(failure);
                         }

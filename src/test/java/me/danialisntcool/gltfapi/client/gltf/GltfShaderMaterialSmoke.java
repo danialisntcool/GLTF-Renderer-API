@@ -3,11 +3,13 @@ package me.danialisntcool.gltfapi.client.gltf;
 import com.mojang.blaze3d.platform.NativeImage;
 import net.minecraft.client.renderer.texture.AbstractTexture;
 import org.lwjgl.opengl.GL11;
+import org.lwjgl.opengl.GL12;
 
 import java.util.Arrays;
 
 public final class GltfShaderMaterialSmoke {
     public static void verify() throws Exception {
+        verifySampling();
         var constructor = GltfShaderMaterialTextures.MaterialTexture.class.getDeclaredConstructor(
                 int.class, int.class, int[].class, int[].class, GltfSampler.class);
         constructor.setAccessible(true);
@@ -26,6 +28,7 @@ public final class GltfShaderMaterialSmoke {
             upload.invoke(texture, image);
             texture.setFilter(false, false);
             if (GL11.glGetTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER) != GltfSampler.DEFAULT.minFilter()
+                    || GL11.glGetTexParameteri(GL11.GL_TEXTURE_2D, GL12.GL_TEXTURE_MAX_LOD) < 1
                     || GL11.glGetTexLevelParameteri(GL11.GL_TEXTURE_2D, 1, GL11.GL_TEXTURE_WIDTH) != 1)
                 throw new IllegalStateException("Shader material lost its sampler or mipmaps during RenderType filtering");
             for (boolean isNormal : new boolean[]{true, false}) {
@@ -34,6 +37,7 @@ public final class GltfShaderMaterialSmoke {
                     generated.bind();
                     image.downloadTexture(0, false);
                     if (image.getPixelRGBA(0, 0) != (isNormal ? normalPixels[0] : specularPixels[0])
+                            || GL11.glGetTexParameteri(GL11.GL_TEXTURE_2D, GL12.GL_TEXTURE_MAX_LOD) < 1
                             || GL11.glGetTexLevelParameteri(GL11.GL_TEXTURE_2D, 1, GL11.GL_TEXTURE_WIDTH) != 1)
                         throw new IllegalStateException("Shader material map changed channel encoding or omitted mipmaps");
                 } finally {
@@ -46,6 +50,30 @@ public final class GltfShaderMaterialSmoke {
             System.out.println("Shader material GPU regression passed: normal/specular channel encoding, mipmaps and preserved glTF filtering");
         } finally {
             texture.releaseId();
+        }
+    }
+
+    private static void verifySampling() {
+        var nearest = new GltfSampler(GL11.GL_NEAREST, GL11.GL_NEAREST, GL12.GL_CLAMP_TO_EDGE, GL11.GL_REPEAT);
+        try (GltfNativeState ignored = new GltfNativeState();
+             NativeImage image = new NativeImage(1025, 17, true)) {
+            try (var texture = GltfUploadedTexture.upload(image, GltfSampler.DEFAULT)) {
+                for (int pass = 0; pass < 2; pass++) {
+                    if (pass == 1) texture.setFilter(false, false);
+                    if (GL11.glGetTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER) != GL11.GL_LINEAR_MIPMAP_LINEAR
+                            || GL11.glGetTexParameteri(GL11.GL_TEXTURE_2D, GL12.GL_TEXTURE_MAX_LOD) < 10
+                            || GL11.glGetTexLevelParameteri(GL11.GL_TEXTURE_2D, 10, GL11.GL_TEXTURE_WIDTH) != 1
+                            || GL11.glGetTexLevelParameteri(GL11.GL_TEXTURE_2D, 10, GL11.GL_TEXTURE_HEIGHT) != 1)
+                        throw new IllegalStateException("Distant glTF texture cannot sample its full mip chain");
+                }
+            }
+            try (var texture = GltfUploadedTexture.upload(image, nearest)) {
+                texture.setFilter(true, true);
+                if (GL11.glGetTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER) != GL11.GL_NEAREST
+                        || GL11.glGetTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_S) != GL12.GL_CLAMP_TO_EDGE
+                        || GL11.glGetTexLevelParameteri(GL11.GL_TEXTURE_2D, 1, GL11.GL_TEXTURE_WIDTH) != 0)
+                    throw new IllegalStateException("Explicit non-mipmapped glTF sampler was overridden");
+            }
         }
     }
 

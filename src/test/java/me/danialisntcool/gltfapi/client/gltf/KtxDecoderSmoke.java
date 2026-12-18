@@ -48,11 +48,14 @@ public final class KtxDecoderSmoke {
                             throw new CompletionException(failure);
                         }
                     }).join();
-                 GltfUploadedTexture texture = GltfTextureDecoder.upload(decoded)) {
+                 GltfUploadedTexture texture = GltfTextureDecoder.upload(decoded, GltfSampler.DEFAULT)) {
                 if (GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D) != callerTexture) {
                     throw new IllegalStateException("KTX2 upload changed the caller's texture binding");
                 }
-                texture.bind();
+                texture.setFilter(false, false);
+                int expected = texture.hasMipmaps() ? GL11.GL_LINEAR_MIPMAP_LINEAR : GL11.GL_LINEAR;
+                if (GL11.glGetTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER) != expected)
+                    throw new IllegalStateException("KTX2 filter does not match available mip levels");
                 int width = GL11.glGetTexLevelParameteri(GL11.GL_TEXTURE_2D, 0, GL11.GL_TEXTURE_WIDTH);
                 int height = GL11.glGetTexLevelParameteri(GL11.GL_TEXTURE_2D, 0, GL11.GL_TEXTURE_HEIGHT);
                 if (width <= 0 || height <= 0 || GL11.glGetError() != GL11.GL_NO_ERROR) {

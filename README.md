@@ -8,7 +8,7 @@ A client-side glTF 2.0 renderer for Minecraft 1.20.1 and Forge 47, by Uncool Lab
 
 ## Quick start
 
-Use Java 17 and Forge 47. Download the [1.0.0R runtime JAR](https://github.com/danialisntcool/GLTF-Renderer-API/releases/download/v1.0.0R/gltf_renderer_api-1.0.0R.jar). To play with the mod, put the JAR in `mods/`. For ForgeGradle development, put it in your project's `libs/` directory and add this dependency.
+Use Java 17 and Forge 47. Download the [1.1.0 runtime JAR](https://github.com/danialisntcool/GLTF-Renderer-API/releases/download/v1.1.0/gltf_renderer_api-1.1.0.jar). To play with the mod, put the JAR in `mods/`. For ForgeGradle development, put it in your project's `libs/` directory and add this dependency.
 
 ```gradle
 repositories {
@@ -16,7 +16,7 @@ repositories {
 }
 
 dependencies {
-    implementation fg.deobf("local:gltf_renderer_api:1.0.0R")
+    implementation fg.deobf("local:gltf_renderer_api:1.1.0")
 }
 ```
 
@@ -31,7 +31,7 @@ Use Java 17 and Gradle 8.8. Run `gradle build` for the local build and test suit
 Run the packaged Forge smoke test with Python 3.12 and `minecraft-launcher-lib==8.0` installed. It uses a separate Minecraft installation under `build/packaged-smoke`. On Linux, run it through `xvfb-run -a` with Mesa for a headless test.
 
 ```sh
-python scripts/packaged-smoke.py --jar build/libs/gltf_renderer_api-1.0.0R.jar
+python scripts/packaged-smoke.py --jar build/libs/gltf_renderer_api-1.1.0.jar
 ```
 
 Project code and documentation are licensed under the [MIT License](LICENSE.txt). See the [third-party notices](THIRD_PARTY_NOTICES.txt) for dependency and asset attribution.

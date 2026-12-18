@@ -759,11 +759,11 @@ public final class GltfLoader {
             if (texture.has("extensions") && texture.getAsJsonObject("extensions").has("KHR_texture_basisu") && !image.ktx2()) {
                 throw error("KHR_texture_basisu source is not a KTX2 image");
             }
-            ResourceLocation textureLocation = registerEmbeddedTexture(textureNumber++, image, fallback);
             int samplerIndex = integer(texture, "sampler", -1);
             GltfSampler sampler = samplerIndex < 0
                     ? GltfSampler.DEFAULT
                     : indexed(samplers, samplerIndex, "sampler");
+            ResourceLocation textureLocation = registerEmbeddedTexture(textureNumber++, image, fallback, sampler);
             textures.add(new TextureDefinition(textureLocation, sampler));
         }
         for (JsonElement element : array(root, "materials")) {
@@ -1079,10 +1079,11 @@ public final class GltfLoader {
         return new Matrix4f().set(values);
     }
 
-    private ResourceLocation registerEmbeddedTexture(int index, GltfImageData image, GltfImageData fallback) {
+    private ResourceLocation registerEmbeddedTexture(int index, GltfImageData image, GltfImageData fallback,
+                                                     GltfSampler sampler) {
         String path = "gltf_embedded/" + location.getNamespace() + "/" + location.getPath() + "/" + index;
         ResourceLocation texture = ResourceLocation.fromNamespaceAndPath(ModMetadata.MOD_ID, path);
-        embeddedTextures.put(texture, new GltfEmbeddedTexture(image, fallback));
+        embeddedTextures.put(texture, new GltfEmbeddedTexture(image, fallback, sampler));
         return texture;
     }
 

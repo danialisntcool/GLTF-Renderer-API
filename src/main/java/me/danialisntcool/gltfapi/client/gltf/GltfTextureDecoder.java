@@ -78,17 +78,17 @@ final class GltfTextureDecoder {
     }
 
     interface Decoded extends AutoCloseable {
-        GltfUploadedTexture upload() throws IOException;
+        GltfUploadedTexture upload(GltfSampler sampler) throws IOException;
 
         @Override
         void close();
     }
 
-    static GltfUploadedTexture upload(Decoded decoded) throws IOException {
+    static GltfUploadedTexture upload(Decoded decoded, GltfSampler sampler) throws IOException {
         RenderSystem.assertOnRenderThreadOrInit();
         int previousBinding = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
         try {
-            return decoded.upload();
+            return decoded.upload(sampler);
         } finally {
             GlStateManager._bindTexture(previousBinding);
             // KTX can bind a texture directly, bypassing Minecraft's binding cache.
@@ -98,8 +98,8 @@ final class GltfTextureDecoder {
 
     private record DecodedRgba(NativeImage image) implements Decoded {
         @Override
-        public GltfUploadedTexture upload() {
-            return GltfUploadedTexture.upload(image);
+        public GltfUploadedTexture upload(GltfSampler sampler) {
+            return GltfUploadedTexture.upload(image, sampler);
         }
 
         @Override
@@ -110,8 +110,8 @@ final class GltfTextureDecoder {
 
     private record DecodedKtx(KtxImage image) implements Decoded {
         @Override
-        public GltfUploadedTexture upload() throws IOException {
-            return GltfUploadedTexture.upload(image);
+        public GltfUploadedTexture upload(GltfSampler sampler) throws IOException {
+            return GltfUploadedTexture.upload(image, sampler);
         }
 
         @Override

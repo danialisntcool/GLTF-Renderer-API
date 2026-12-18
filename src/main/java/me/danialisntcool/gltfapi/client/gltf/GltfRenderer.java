@@ -1,7 +1,6 @@
 package me.danialisntcool.gltfapi.client.gltf;
 
 import com.mojang.blaze3d.systems.RenderSystem;
-import com.mojang.blaze3d.platform.GlStateManager;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import me.danialisntcool.gltfapi.client.render.GltfShaders;
@@ -29,12 +28,10 @@ import org.joml.Vector3f;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
-import java.util.HashMap;
 import java.util.Map;
 
 public final class GltfRenderer {
     private static final ResourceLocation WHITE_TEXTURE = ResourceLocation.fromNamespaceAndPath("forge", "textures/white.png");
-    private static final Map<Integer, GltfSampler> APPLIED_SAMPLERS = new HashMap<>();
     private static final Map<ShaderInstance, MaterialState> MATERIAL_STATES = new java.util.IdentityHashMap<>();
 
     private GltfRenderer() {
@@ -551,33 +548,7 @@ public final class GltfRenderer {
     }
 
     private static void bindTexture(int unit, GltfTextureInfo texture) {
-        ResourceLocation location = texture == null ? WHITE_TEXTURE : texture.texture();
-        RenderSystem.setShaderTexture(unit, location);
-        if (texture == null) {
-            return;
-        }
-        int textureId = Minecraft.getInstance().getTextureManager().getTexture(location).getId();
-        GltfSampler sampler = texture.sampler();
-        if (sampler.equals(APPLIED_SAMPLERS.get(textureId))) {
-            return;
-        }
-        int minFilter = sampler.minFilter();
-        if (Minecraft.getInstance().getTextureManager().getTexture(location) instanceof GltfUploadedTexture uploaded
-                && !uploaded.hasMipmaps()) {
-            minFilter = switch (minFilter) {
-                case 9984, 9986 -> 9728;
-                case 9985, 9987 -> 9729;
-                default -> minFilter;
-            };
-        }
-        GlStateManager._activeTexture(33984 + unit);
-        GlStateManager._bindTexture(textureId);
-        GlStateManager._texParameter(3553, 10240, sampler.magFilter());
-        GlStateManager._texParameter(3553, 10241, minFilter);
-        GlStateManager._texParameter(3553, 10242, sampler.wrapS());
-        GlStateManager._texParameter(3553, 10243, sampler.wrapT());
-        GlStateManager._activeTexture(33984);
-        APPLIED_SAMPLERS.put(textureId, sampler);
+        RenderSystem.setShaderTexture(unit, texture == null ? WHITE_TEXTURE : texture.texture());
     }
 
     static void clearStateCaches() {
@@ -586,7 +557,6 @@ public final class GltfRenderer {
         GltfGpuTiming.clear();
         GltfNativeBatch.clearPool();
         MATERIAL_STATES.clear();
-        APPLIED_SAMPLERS.clear();
         GltfBufferedPbrTypes.clear();
         GltfStreamWriter.clear();
         GltfShaderStreamWriter.clear();

@@ -13,7 +13,6 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.packs.resources.ResourceManager;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL12;
-import org.lwjgl.opengl.GL30;
 import org.slf4j.Logger;
 
 import java.lang.reflect.Proxy;
@@ -88,18 +87,18 @@ final class GltfShaderMaterialTextures {
 
     private static ResourceLocation create(GltfMaterial material, GltfClientConfig.ShaderMaterialFormat format,
                                            ResourceLocation fallback) {
-        try (GltfNativeState ignored = new GltfNativeState();
-             NativeImage base = read(material.baseColorTexture());
-             NativeImage metallic = read(material.metallicRoughnessTexture());
-             NativeImage normal = read(material.normalTexture());
-             NativeImage occlusion = read(material.occlusionTexture());
-             NativeImage emissive = read(material.emissiveTexture())) {
+        try (GltfNativeState ignored = new GltfNativeState()) {
+            Source baseSource = source(material.baseColorTexture());
+            Source metallicSource = source(material.metallicRoughnessTexture());
+            Source normalSource = source(material.normalTexture());
+            Source occlusionSource = source(material.occlusionTexture());
+            Source emissiveSource = source(material.emissiveTexture());
             int width = 16;
             int height = 16;
-            for (NativeImage image : new NativeImage[]{base, metallic, normal, occlusion, emissive}) {
-                if (image != null) {
-                    width = Math.max(width, image.getWidth());
-                    height = Math.max(height, image.getHeight());
+            for (Source source : new Source[]{baseSource, metallicSource, normalSource, occlusionSource, emissiveSource}) {
+                if (source != null) {
+                    width = Math.max(width, source.width());
+                    height = Math.max(height, source.height());
                 }
             }
             long required = (long) width * height * 28;
@@ -107,9 +106,14 @@ final class GltfShaderMaterialTextures {
                 warn("Shader material texture budget reached; retaining base-color rendering", null);
                 return fallback;
             }
-            int[] normalPixels = new int[width * height];
-            int[] specularPixels = new int[width * height];
-            try (NativeImage color = new NativeImage(width, height, false)) {
+            try (NativeImage base = read(baseSource);
+                 NativeImage metallic = read(metallicSource);
+                 NativeImage normal = read(normalSource);
+                 NativeImage occlusion = read(occlusionSource);
+                 NativeImage emissive = read(emissiveSource);
+                 NativeImage color = new NativeImage(width, height, false)) {
+                int[] normalPixels = new int[width * height];
+                int[] specularPixels = new int[width * height];
                 for (int y = 0; y < height; y++) for (int x = 0; x < width; x++) {
                     float u = (x + 0.5F) / width;
                     float v = (y + 0.5F) / height;
@@ -167,7 +171,10 @@ final class GltfShaderMaterialTextures {
         return smoothness | reflectance << 8 | Math.round(clamp(emission) * 254) << 24;
     }
 
-    private static NativeImage read(GltfTextureInfo info) {
+    private record Source(AbstractTexture texture, int width, int height) {
+    }
+
+    private static Source source(GltfTextureInfo info) {
         if (info == null) return null;
         AbstractTexture texture = Minecraft.getInstance().getTextureManager().getTexture(info.texture());
         texture.bind();
@@ -176,7 +183,13 @@ final class GltfShaderMaterialTextures {
         if (width <= 0 || height <= 0 || (long) width * height * 4
                 > Math.min(ModMetadata.MAX_RESOURCE_BYTES, ModMetadata.STAGING_BYTES))
             throw new IllegalArgumentException("Invalid shader material texture dimensions");
-        NativeImage image = new NativeImage(width, height, false);
+        return new Source(texture, width, height);
+    }
+
+    private static NativeImage read(Source source) {
+        if (source == null) return null;
+        source.texture().bind();
+        NativeImage image = new NativeImage(source.width(), source.height(), false);
         try { image.downloadTexture(0, false); return image; }
         catch (RuntimeException | LinkageError exception) { image.close(); throw exception; }
     }
@@ -260,17 +273,15 @@ final class GltfShaderMaterialTextures {
 
         @Override
         public void setFilter(boolean blur, boolean mipmap) {
-            super.setFilter(blur, mipmap);
-            filtering();
+            bind();
+            sampler.apply(true);
         }
 
         private void upload(NativeImage image) {
             RenderSystem.assertOnRenderThread();
-            int levels = 31 - Integer.numberOfLeadingZeros(Math.max(width, height));
-            TextureUtil.prepareImage(getId(), levels, width, height);
+            TextureUtil.prepareImage(getId(), width, height);
             image.upload(0, 0, 0, false);
-            GL30.glGenerateMipmap(GL11.GL_TEXTURE_2D);
-            filtering();
+            finishUpload();
         }
 
         private AbstractTexture map(boolean isNormal) {
@@ -281,10 +292,7 @@ final class GltfShaderMaterialTextures {
             try {
                 texture = new DynamicTexture(image);
                 texture.bind();
-                GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL12.GL_TEXTURE_MAX_LEVEL,
-                        31 - Integer.numberOfLeadingZeros(Math.max(width, height)));
-                GL30.glGenerateMipmap(GL11.GL_TEXTURE_2D);
-                filtering();
+                finishUpload();
                 return texture;
             } catch (RuntimeException | LinkageError exception) {
                 if (texture != null) texture.close(); else image.close();
@@ -292,11 +300,9 @@ final class GltfShaderMaterialTextures {
             }
         }
 
-        private void filtering() {
-            GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, sampler.minFilter());
-            GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, sampler.magFilter());
-            GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_S, sampler.wrapS());
-            GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_T, sampler.wrapT());
+        private void finishUpload() {
+            if (sampler.usesMipmaps()) GltfUploadedTexture.generateMipmaps(width, height);
+            sampler.apply(true);
         }
     }
 }
