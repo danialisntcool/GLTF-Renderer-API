@@ -201,8 +201,9 @@ final class GltfPersistentStream implements AutoCloseable {
         @Override
         public void close() {
             if (fence != 0) { GL32.glDeleteSync(fence); fence = 0; }
-            if (vertexBuffer != 0) { GlStateManager._glDeleteBuffers(vertexBuffer); vertexBuffer = 0; }
-            if (indexBuffer != 0) { GlStateManager._glDeleteBuffers(indexBuffer); indexBuffer = 0; }
+            // On Linux vanilla empties a buffer before deleting it, which is an error for immutable storage.
+            if (vertexBuffer != 0) { GL15.glDeleteBuffers(vertexBuffer); vertexBuffer = 0; }
+            if (indexBuffer != 0) { GL15.glDeleteBuffers(indexBuffer); indexBuffer = 0; }
             if (vao != 0) { GlStateManager._glDeleteVertexArrays(vao); vao = 0; }
             vertices = null;
             indices = null;
