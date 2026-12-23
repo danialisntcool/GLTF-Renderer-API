@@ -3,10 +3,11 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Developer documentation for glTF Renderer API on Minecraft Forge 1.20.1.">
+  <meta name="description" content="Developer documentation for glTF Renderer API on Minecraft 1.20.1 (Forge) and 1.21.1 (NeoForge).">
   <title>glTF Renderer API</title>
   <link rel="icon" type="image/svg+xml" href="logo.svg">
   <link rel="stylesheet" href="site.css">
+  <script src="guide.js" defer></script>
 </head>
 <body id="top">
   <a class="skip" href="#setup">Skip to documentation</a>
@@ -24,47 +25,104 @@
     <div class="hero">
       <div>
         <h1>glTF Renderer API</h1>
-        <p class="intro">Render glTF 2.0 models in Minecraft Forge 1.20.1, from animated entities and baked blocks to inventory items and GUI previews.</p>
-        <a class="button" href="#setup">Set up the API</a>
+        <p class="intro">Load and animate glTF models in Minecraft. One library for Forge 1.20.1 and NeoForge 1.21.1, on clients and dedicated servers.</p>
+        <div class="actions">
+          <a class="button" href="https://github.com/danialisntcool/GLTF-Renderer-API/releases/download/v2.0.0/GLTFRA-ML-V2.0.0R.jar">Download 2.0.0 <span aria-hidden="true">↓</span></a>
+          <a href="#development">Set up the API</a>
+        </div>
+        <a class="migration" href="migration.html">Upgrading from 1.x?</a>
       </div>
       <img class="project-mark" src="logo.svg" alt="" width="240" height="240">
     </div>
     <div class="docs">
-      <nav class="toc" aria-label="Documentation">
+      <div class="contents">
+        <button class="menu" type="button" aria-controls="topics" aria-expanded="false" hidden>On this page</button>
+        <nav id="topics" class="toc" aria-label="Documentation">
         <strong>On this page</strong>
-        <a href="#setup">Dependency setup</a>
+        <a href="#setup">Installation</a>
+        <a href="#sides">Client and server</a>
         <a href="#first-model">First model</a>
         <a href="#integrations">Integrations</a>
-        <a href="#animation">Animation and scenes</a>
+        <a href="#animation">Animation</a>
+        <a href="#parts">Parts, materials and sockets</a>
+        <a href="#distance">Distance and visibility</a>
         <a href="#pipeline">How rendering works</a>
         <a href="#assets">Supported assets</a>
+        <a href="#settings">Settings and commands</a>
         <a href="#troubleshooting">Troubleshooting</a>
-      </nav>
+        <a href="migration.html">Migrate from 1.x</a>
+        </nav>
+      </div>
       <div class="content">
         <section id="setup">
-          <h2>Set up the dependency</h2>
-          <p>Use Forge 47 and Java 17. Install the library wherever your mod or modpack requires it. The library registers its demo block and entity on both sides. Call <code>me.danialisntcool.gltfapi.api.client</code> only from code that loads on the physical client.</p>
-          <h3>ForgeGradle</h3>
-          <p>Download the <a href="https://github.com/danialisntcool/GLTF-Renderer-API/releases/download/v1.1.0/gltf_renderer_api-1.1.0.jar">1.1.0 runtime JAR</a> and put it in your project's <code>libs/</code> directory. Add it to your ForgeGradle project as a local mod dependency.</p>
+          <h2>Install the library</h2>
+          <p>For a game or dedicated server, put <code>GLTFRA-ML-V2.0.0R.jar</code> in <code>mods/</code>. Use Forge 47.3.19 or newer with Java 17 on Minecraft 1.20.1, or NeoForge 21.1.1 or newer with Java 21 on Minecraft 1.21.1. Remove any older copy. The mod includes a demo mob, spawn egg and block.</p>
+          <p>When the server has the library, every player needs it. Players with the library can still join servers without it. Use the same Minecraft version and loader. The library accepts other 2.0.x versions.</p>
+          <h3 id="development">Compile an addon</h3>
+          <p>Choose your target for the developer JAR and Gradle setup. The player JAR nests both builds, so a compiler cannot see their classes directly.</p>
+          <fieldset class="loaders">
+            <legend class="sr">Minecraft version and mod loader</legend>
+            <input type="radio" id="forge" name="loader" checked>
+            <label for="forge" id="forge-label">Forge <span>1.20.1</span></label>
+            <input type="radio" id="neoforge" name="loader">
+            <label for="neoforge" id="neoforge-label">NeoForge <span>1.21.1</span></label>
+            <div class="loader forge" aria-labelledby="forge-label" role="group">
+              <p><strong>Forge 47.3.19 or newer · Java 17</strong></p>
+              <a class="artifact" href="https://github.com/danialisntcool/GLTF-Renderer-API/releases/download/v2.0.0/GLTFRA-FORGE-1.20.1-V2.0.0R.jar">GLTFRA-FORGE-1.20.1-V2.0.0R.jar</a>
+          <p>Put the developer JAR in your project’s <code>libs/</code> directory and add it to your ForgeGradle build.</p>
           <pre tabindex="0" aria-label="ForgeGradle dependency"><code>repositories {
     flatDir { dirs "libs" }
 }
 
 dependencies {
-    implementation fg.deobf("local:gltf_renderer_api:1.1.0")
+    implementation fg.deobf("local:GLTFRA-FORGE-1.20.1:V2.0.0R")
 }</code></pre>
-          <h3>Declare a required dependency</h3>
-          <p>In <code>META-INF/mods.toml</code>, replace <code>yourmod</code> with your mod ID. Use <code>CLIENT</code> when the dependency is required only by client code. Use <code>BOTH</code> if your mod requires its presence on both sides.</p>
+          <p>Then declare the dependency in <code>META-INF/mods.toml</code>.</p>
           <pre tabindex="0" aria-label="Forge dependency metadata"><code>[[dependencies.yourmod]]
 modId="gltf_renderer_api"
 mandatory=true
-versionRange="[1.1.0,)"
+versionRange="[2.0.0,)"
 ordering="AFTER"
 side="CLIENT"</code></pre>
-          <p>For Forge’s registration and classloading guidance, see <a href="https://docs.minecraftforge.net/en/1.20.1/concepts/sides/">Sides in Forge 1.20.1</a>.</p>
+            </div>
+            <div class="loader neoforge" aria-labelledby="neoforge-label" role="group">
+              <p><strong>NeoForge 21.1.1 or newer · Java 21</strong></p>
+              <a class="artifact" href="https://github.com/danialisntcool/GLTF-Renderer-API/releases/download/v2.0.0/GLTFRA-NEOFORGE-1.21.1-V2.0.0R.jar">GLTFRA-NEOFORGE-1.21.1-V2.0.0R.jar</a>
+          <p>Put the developer JAR in <code>libs/</code> and add it to your ModDevGradle or NeoGradle build.</p>
+          <pre tabindex="0" aria-label="NeoForge dependency"><code>dependencies {
+    implementation files("libs/GLTFRA-NEOFORGE-1.21.1-V2.0.0R.jar")
+}</code></pre>
+          <p>The entry in <code>META-INF/neoforge.mods.toml</code> uses <code>type</code> instead of <code>mandatory</code>.</p>
+          <pre tabindex="0" aria-label="NeoForge dependency metadata"><code>[[dependencies.yourmod]]
+modId="gltf_renderer_api"
+type="required"
+versionRange="[2.0.0,)"
+ordering="AFTER"
+side="CLIENT"</code></pre>
+            </div>
+          </fieldset>
+          <p>Replace <code>yourmod</code> with your mod ID. Use <code>side="BOTH"</code> if your common or server code requires the library. Keep a single copy of the library in each runtime.</p>
+        </section>
+        <section id="sides">
+          <h2>Client and server code</h2>
+          <p>The package name <code>me.danialisntcool.gltfapi.api.client</code> predates server support. The important distinction is whether an operation needs a loaded model.</p>
+          <dl>
+            <dt>Safe in common code</dt>
+            <dd>Create handles with <code>GltfApi.model(id)</code>, register item models with <code>GltfItemModels.register</code> and construct clips, layers, masks, poses, controllers, render options, node overrides, appearances, material overrides, materials with <code>GltfMaterialBuilder</code>, bounds, screen LOD definitions and enums.</dd>
+            <dt>Client only</dt>
+            <dd>Load, inspect, query or draw a model on the client. This includes <code>isLoaded()</code>, <code>bounds()</code>, <code>GltfRenderContext</code> and every class in <code>api.client.render</code> except <code>GltfItemModels</code>. Keep renderer classes and their registration behind client initialization.</dd>
+          </dl>
+          <p>A server never reads model files. You can construct a controller with <code>following(handle)</code> on either side, but calling <code>layer(...)</code> on that controller reads the model’s clips. For server timing, supply the duration and keyframe times in seconds yourself.</p>
+          <pre tabindex="0" aria-label="Server animation clock"><code>var walk = new GltfAnimationClip(1.0f, 0.0f, 0.5f, 1.0f);
+var clock = new GltfAnimationController(java.util.Map.of("Walk", walk));
+clock.layer("body")
+     .state("walk", "Walk", GltfAnimationController.Playback.LOOP)
+     .play("walk");</code></pre>
+          <p>Keep the controller and call <code>clock.advance(0.05)</code> once per server tick. Your addon handles synchronization with clients.</p>
         </section>
         <section id="first-model">
           <h2>Render your first model</h2>
+          <p>Import API types from <code>me.danialisntcool.gltfapi.api.client</code>. The examples use the same resource ID and public API on both loaders.</p>
           <p>Place a model at <code>src/main/resources/assets/yourmod/models/gltf/robot.glb</code>. The full model resource ID is <code>yourmod:models/gltf/robot.glb</code>. Keep any external textures or buffers at their relative paths under the same resource namespace.</p>
           <pre tabindex="0" aria-label="Java rendering example"><code>import com.mojang.blaze3d.vertex.PoseStack;
 import me.danialisntcool.gltfapi.api.client.GltfApi;
@@ -75,7 +133,7 @@ import net.minecraft.resources.ResourceLocation;
 
 final class RobotRender {
     private static final GltfModelHandle ROBOT = GltfApi.model(
-            new ResourceLocation("yourmod", "models/gltf/robot.glb"));
+            ResourceLocation.fromNamespaceAndPath("yourmod", "models/gltf/robot.glb"));
 
     static boolean render(PoseStack pose, MultiBufferSource buffers,
                           int packedLight, int packedOverlay) {
@@ -83,21 +141,22 @@ final class RobotRender {
                 pose, buffers, packedLight, packedOverlay));
     }
 }</code></pre>
-          <p>Call <code>render</code> from a client render callback using that callback’s pose stack, buffers, light and overlay. Keep the handle in a field so Minecraft resource reloads can replace the model behind it. <code>render</code> returns <code>false</code> if the model is unavailable or culled. Check <code>ROBOT.loadFailure()</code> or the client log to diagnose a failed load.</p>
+          <p>Call <code>render</code> from a client render callback using that callback’s pose stack, buffers, light and overlay. Keep the handle in a field so Minecraft resource reloads can replace the model behind it. <code>render</code> returns <code>false</code> if the model is unavailable or culled. To tell the two apart, call <code>GltfApi.draw</code>, which returns <code>DRAWN</code>, <code>CULLED</code> or <code>NOT_LOADED</code>. Check <code>ROBOT.loadFailure()</code> or the client log to diagnose a failed load.</p>
         </section>
         <section id="integrations">
           <h2>Choose an integration</h2>
           <dl class="integrations">
-            <div><dt>Entities</dt><dd>Extend <code>GltfEntityRenderer&lt;T&gt;</code>, provide <code>getTextureLocation</code> and register the renderer in <code>EntityRenderersEvent.RegisterRenderers</code>.</dd></div>
+            <div><dt>Entities</dt><dd>Extend <code>GltfEntityRenderer&lt;T&gt;</code>, provide <code>getTextureLocation</code> and register the renderer in <code>EntityRenderersEvent.RegisterRenderers</code>. Culling, the hurt flash and the glow outline are included.</dd></div>
             <div><dt>Block entities</dt><dd>Extend <code>GltfBlockEntityRenderer&lt;T&gt;</code> and register it for your block entity type. Override <code>renderOptions</code> for pose and placement.</dd></div>
-            <div><dt>Items and inventory</dt><dd>Use the baked loader for static items. For animated or custom items, wire a <code>GltfItemRenderer</code> through Forge’s <a href="https://docs.minecraftforge.net/en/1.20.1/items/bewlr/">BlockEntityWithoutLevelRenderer</a> hook and use a custom-renderer item model such as <code>builtin/entity</code>.</dd></div>
+            <div><dt>Items and inventory</dt><dd>Use the baked loader for static items. For animated or custom items, return a <code>GltfItemRenderer</code> from <code>IClientItemExtensions.getCustomRenderer</code> and use a custom-renderer item model such as <code>builtin/entity</code>. NeoForge registers these extensions in <code>RegisterClientExtensionsEvent</code>.</dd></div>
             <div><dt>GUI previews</dt><dd>Call <code>GltfGuiRenderer.render(graphics, model, x, y, depth, scale)</code> with the screen’s <code>GuiGraphics</code>. An overload accepts render options.</dd></div>
             <div><dt>Armor layers</dt><dd>Attach a <code>GltfArmorLayer</code> to a compatible living-entity renderer. Filter equipment in <code>shouldRender</code> and supply placement or pose in <code>renderOptions</code>.</dd></div>
             <div><dt>Particles</dt><dd>Use <code>GltfParticle</code> from a client particle provider. Override <code>billboard()</code> for camera-facing particles and <code>renderOptions</code> for animation or scale.</dd></div>
           </dl>
+          <p>Entity, block entity, item and armor helpers call <code>model(object)</code> for each object, so one renderer can switch between models. Override <code>renderExtras</code> in entity and block entity renderers to draw attachments with the same pose. Items and armor show the enchantment glint for enchanted stacks. Override <code>glint</code> to change that.</p>
           <h3>Bake a static block or item</h3>
-          <p>Put this Forge model JSON in <code>models/block</code> or <code>models/item</code> and reference it as a normal model. The loader bakes the default scene with the specified Minecraft atlas sprite. Use static geometry without skins or morph targets.</p>
-          <pre tabindex="0" aria-label="Forge baked model JSON"><code>{
+          <p>Put this model JSON in <code>models/block</code> or <code>models/item</code> and reference it as a normal model. The loader bakes the default scene with the specified Minecraft atlas sprite. Use static geometry without skins or morph targets. The usual keys <code>display</code>, <code>gui_light</code>, <code>ambientocclusion</code> and <code>render_type</code> work too.</p>
+          <pre tabindex="0" aria-label="Baked model JSON"><code>{
   "loader": "gltf_renderer_api:gltf",
   "model": "yourmod:models/gltf/robot.glb",
   "texture": "base",
@@ -106,25 +165,78 @@ final class RobotRender {
     "particle": "yourmod:block/robot"
   }
 }</code></pre>
-          <p>For an inventory model supplied at runtime, <code>GltfItemModels.register(itemId, modelId)</code> registers a replacement before the model-baking events. Pass the replacement model ID without a <code>.json</code> extension.</p>
+          <p>For an inventory model supplied at runtime, <code>GltfItemModels.register(itemId, modelId)</code> registers a replacement. Call it in your mod’s constructor, before models are baked. Pass the replacement model ID without a <code>.json</code> extension.</p>
         </section>
         <section id="animation">
-          <h2>Animation, scenes and culling</h2>
-          <p>Look up case-sensitive names with <code>handle.animationNames()</code>, <code>handle.sceneNames()</code> and <code>GltfApi.nodeNames(handle)</code>. Drive animation using time in seconds and use the same options for rendering and posed bounds.</p>
+          <h2>Animation</h2>
+          <p>Look up case-sensitive names with <code>handle.animationNames()</code>, <code>handle.sceneNames()</code> and <code>handle.nodeNames()</code>. To play one clip, pass the time in seconds.</p>
           <pre tabindex="0" aria-label="Animation and scene example"><code>GltfRenderOptions options = GltfRenderOptions.DEFAULT
         .withScene("Robot")
         .withAnimation("Walk", elapsedSeconds);
 GltfApi.render(ROBOT, context.withOptions(options));</code></pre>
-          <p>Use <code>withTransform(translation, rotation, scale)</code> for per-draw placement and <code>withNodeRotationOffsets(offsets)</code> for live relative node rotations. An offset assigned by node index takes precedence over an offset assigned by name.</p>
-          <p>Use <code>GltfApi.bounds(handle, options)</code> for posed, model-space bounds. Pass <code>context.withCulling(frustum, modelToWorld)</code> when you have a world-space frustum and the base transform. The API applies the options transform itself. For level of detail, use <code>GltfLodGroup</code> with ascending <code>GltfLodLevel</code> distances and call <code>GltfApi.renderLod</code>.</p>
-          <p>To reduce distant animation work, keep a <code>GltfAnimationLod</code> policy in your renderer. Override <code>GltfEntityRenderer.animationLod(entity)</code> to use it for both culling and drawing. In a custom renderer, sample the options once and pass them to both calls.</p>
+          <h3>Blend animations with a controller</h3>
+          <p>A <code>GltfAnimationController</code> has named layers. Each layer is a small state machine with crossfades, playback modes and callbacks. Later layers override earlier ones, and a mask limits a layer to some of the nodes. Keep one controller per entity.</p>
+          <pre tabindex="0" aria-label="Animation controller example"><code>GltfAnimationController animation = GltfAnimationController.following(ROBOT);
+animation.layer("body")
+        .state("idle", "Idle", GltfAnimationController.Playback.LOOP)
+        .state("walk", "Walk", GltfAnimationController.Playback.LOOP)
+        .transition("idle", "walk", 0.2, () -&gt; walking)
+        .transition("walk", "idle", 0.2, () -&gt; !walking)
+        .play("idle");
+animation.layer("arms")
+        .mask(GltfAnimationMask.subtrees("Shoulder.R"))
+        .state("wave", "Wave", GltfAnimationController.Playback.ONCE)
+        .onEvent("wave", 0.4, () -&gt; playSound());
+
+// Once per client tick
+animation.advance(0.05);
+
+// While rendering
+GltfApi.render(ROBOT, context.withOptions(
+        options.withPose(animation.pose(partialTick * 0.05))));</code></pre>
+          <p>Call <code>animation.layer("arms").play("wave")</code> to trigger the wave. Define the states after the model has loaded, because each state looks up its clip. A controller from <code>following</code> picks up new clips after a resource reload. Use <code>withNodeRotationOffsets(offsets)</code> for live rotations on top, such as a head that follows the camera.</p>
+        </section>
+        <section id="parts">
+          <h2>Parts, materials and sockets</h2>
+          <p>These options change one draw and leave the loaded model alone, so many objects can share a model.</p>
+          <pre tabindex="0" aria-label="Node and material override example"><code>GltfNodeOverrides nodes = GltfNodeOverrides.builder()
+        .hideTree("Helmet")
+        .scale("Backpack", 1.2F, 1.2F, 1.2F)
+        .build();
+GltfAppearance look = GltfAppearance.DEFAULT
+        .variant("Desert")
+        .material("Visor", GltfMaterialOverride.NONE.tint(1, 0.3F, 0.2F, 1));
+
+GltfRenderOptions options = GltfRenderOptions.DEFAULT
+        .withNodes(nodes)
+        .withAppearance(look);</code></pre>
+          <p>Build these objects once and keep them. <code>variant</code> selects a <code>KHR_materials_variants</code> entry. <code>GltfMaterialOverride</code> can also swap single textures, and <code>GltfMaterialBuilder</code> creates a complete replacement material.</p>
+          <h3>Attach a model to a node</h3>
+          <p>Pass the context you used for the parent. The child follows the parent’s animation, and its options are relative to the socket.</p>
+          <pre tabindex="0" aria-label="Attachment example"><code>GltfApi.renderAttached(ROBOT, context, "Hand.R", SWORD, GltfRenderOptions.DEFAULT);</code></pre>
+          <p>Use <code>GltfApi.nodeTransform</code> when you need the position of a node for something else, for example a particle.</p>
+        </section>
+        <section id="distance">
+          <h2>Distance and visibility</h2>
+          <p>Use <code>GltfApi.bounds(handle, options)</code> for posed, model-space bounds. Pass <code>context.withCulling(frustum, modelToWorld)</code> when you have a world-space frustum and the base transform. The API applies the options transform itself. The entity and block entity helpers cull on their own.</p>
+          <h3>Switch models by size on screen</h3>
+          <p><code>GltfScreenLod</code> selects a model by its projected size in pixels, so zoom and window size count. Switches dissolve from one model to the next. Keep one selector per object and return it from <code>levelOfDetail</code>, or pass it to <code>GltfApi.renderLod</code>.</p>
+          <pre tabindex="0" aria-label="Screen-size level of detail example"><code>private static final GltfScreenLod LEVELS = new GltfScreenLod(List.of(
+        new GltfScreenLod.Level(ROBOT, 160),
+        new GltfScreenLod.Level(ROBOT_MEDIUM, 40),
+        new GltfScreenLod.Level(ROBOT_LOW, 0)));
+
+GltfScreenLod.Selector selector = LEVELS.selector();</code></pre>
+          <p><code>GltfLodGroup</code> with <code>GltfLodLevel</code> still selects by distance in blocks.</p>
+          <h3>Reduce animation work far away</h3>
+          <p>Return a <code>GltfAnimationLod</code> from <code>GltfEntityRenderer.animationLod(entity)</code>. The example samples at full rate within 32 blocks and at 10 samples per second farther away. <code>GltfAnimationLod.SCREEN_SPACE</code> decides by size on screen instead.</p>
           <pre tabindex="0" aria-label="Animation level of detail example"><code>private static final GltfAnimationLod DISTANT_ANIMATION =
         new GltfAnimationLod(32, 10);
 
-// In a custom render callback
-GltfRenderOptions sampled = DISTANT_ANIMATION.sample(options, cameraDistance);
-GltfApi.renderWorld(ROBOT, context.withOptions(sampled));</code></pre>
-          <p>This example samples at full rate within 32 blocks and at 10 samples per animation second farther away. Animation LOD is opt-in and works independently of mesh LOD.</p>
+@Override
+protected GltfAnimationLod animationLod(Robot entity) {
+    return DISTANT_ANIMATION;
+}</code></pre>
         </section>
         <section id="pipeline">
           <h2>How rendering works</h2>
@@ -134,46 +246,111 @@ GltfApi.renderWorld(ROBOT, context.withOptions(sampled));</code></pre>
             <li>Each submission resolves its scene and pose, then chooses the native indexed path or the buffered compatibility path. Opaque work can reuse buffers or batch compatible draws. Blended primitives use separate ordering.</li>
           </ol>
           <dl>
-            <dt><code>render</code> / <code>renderRequired</code></dt>
-            <dd>Draw using the active context. <code>renderRequired</code> throws when the model could not be resolved.</dd>
-            <dt><code>renderWorld</code> / <code>renderBatch</code></dt>
-            <dd>Submit world draws or an explicit iterable of <code>GltfRenderRequest</code> snapshots. World eligibility depends on render stage, buffer source, shader pass and material.</dd>
+            <dt><code>draw</code> / <code>render</code></dt>
+            <dd>Draw right away. <code>renderRequired</code> does the same and throws when the model could not be loaded.</dd>
+            <dt><code>submit</code> / <code>renderWorld</code></dt>
+            <dd>Submit the model for world rendering. Compatible draws can batch together. <code>submit</code> distinguishes <code>QUEUED</code> from an immediate draw, culling or a missing model. Use this for entities and blocks.</dd>
+            <dt><code>renderBatch</code></dt>
+            <dd>Draw an iterable of <code>GltfRenderRequest</code> snapshots together. It returns the number of visible models.</dd>
             <dt><code>renderBuffered</code></dt>
-            <dd>Use the buffered path when a render callback needs the supplied Minecraft buffers, for example a screen or item renderer.</dd>
+            <dd>Use the supplied Minecraft buffers when a render callback needs them, for example in a screen or item renderer.</dd>
           </dl>
-          <p><code>AUTO</code> considers the client config and installed renderer. Active supported shader and shadow passes use the compatibility path. Optional integrations include Embeddium and Oculus on Forge. Shader-pack material appearance can vary.</p>
+          <p>Without a shader pack, models are drawn from GPU memory, also next to Embeddium. Shader packs use compatible vertex formats. The library has dedicated support for Oculus 1.8 on Forge 1.20.1, including cached geometry and normal and specular maps in LabPBR format. The look of a material still depends on the pack. Iris on NeoForge 1.21.1 has not been tested. The library draws in the ordinary way there, without cached geometry or material maps.</p>
           <p>Register a callback with <code>GltfMaterialRenderers.register(handle, renderer)</code> for per-model custom material drawing. Return <code>true</code> for a handled primitive or <code>false</code> to let the default renderer draw it.</p>
         </section>
         <section id="assets">
           <h2>Supported assets</h2>
           <ul>
-            <li>glTF 2.x JSON and GLB, including embedded data and relative dependencies in a resource pack.</li>
-            <li>Triangle lists, strips and fans. Skinning uses up to 64 joints per skin and up to four morph targets per primitive.</li>
+            <li>glTF 2.0 JSON and GLB, including embedded data and relative dependencies in a resource pack.</li>
+            <li>Triangle lists, strips and fans. Skinning uses up to 256 joints per skin and the four strongest joints per vertex. A primitive can have up to 128 morph targets.</li>
             <li>Base color, normal, metallic-roughness, occlusion and emissive textures, plus opaque, mask and blend alpha modes. The baked atlas path uses its specified Minecraft sprite.</li>
-            <li>Draco, Meshopt and KTX2/BasisU codecs. Supply the regular image source alongside an optional KTX2 source when you need a fallback.</li>
-            <li>Supported required extensions include <code>KHR_materials_unlit</code>, <code>KHR_texture_transform</code>, <code>KHR_mesh_quantization</code>, <code>EXT_mesh_gpu_instancing</code>, <code>KHR_draco_mesh_compression</code>, <code>EXT_meshopt_compression</code> and <code>KHR_texture_basisu</code>.</li>
+            <li>PNG, JPEG and KTX2 images. KTX2 can hold BasisU (ETC1S or UASTC), 8-bit channels, BC1, BC3 or BC7.</li>
+            <li>Draco and Meshopt compressed geometry.</li>
           </ul>
-          <p>Use lowercase Minecraft resource paths. Bundle external model dependencies locally. Default limits are 128 MiB per resource and 256 MiB per checked decoded buffer or array.</p>
+          <h3>Extensions</h3>
+          <ul>
+            <li>Materials: <code>KHR_materials_unlit</code>, <code>KHR_materials_variants</code>, <code>KHR_materials_clearcoat</code>, <code>KHR_materials_transmission</code>, <code>KHR_materials_volume</code>, <code>KHR_materials_ior</code>, <code>KHR_materials_sheen</code>, <code>KHR_materials_specular</code> and <code>KHR_materials_emissive_strength</code></li>
+            <li>Textures: <code>KHR_texture_transform</code> and <code>KHR_texture_basisu</code></li>
+            <li>Geometry: <code>KHR_mesh_quantization</code>, <code>KHR_draco_mesh_compression</code>, <code>EXT_meshopt_compression</code> and <code>EXT_mesh_gpu_instancing</code></li>
+          </ul>
+          <p>A model that requires any other extension does not load, and the log names the extension. Optional extensions without support are ignored.</p>
+          <p>Use lowercase Minecraft resource paths. Bundle external model dependencies locally. The limits are 128 MiB per file, 256 MiB per decoded buffer and 512 MiB of decoded data per model. The model’s buffers and images also have a combined 512 MiB limit.</p>
+        </section>
+        <section id="settings">
+          <h2>Settings and commands</h2>
+          <p>Client settings are in <code>config/gltf_renderer_api-client.toml</code>. Each entry has a comment that explains it.</p>
+          <dl>
+            <dt><code>renderMode</code></dt>
+            <dd><code>AUTO</code> draws from GPU memory when no shader pack is active. <code>BUFFERED</code> uses vanilla vertex buffers everywhere.</dd>
+            <dt><code>transmissionQuality</code></dt>
+            <dd><code>FULL</code> is the default for refraction. <code>HALF</code> and <code>BLENDED</code> cost less.</dd>
+            <dt><code>adaptiveAnimation</code></dt>
+            <dd>Animates small entities less often. Off by default.</dd>
+            <dt><code>visibility</code></dt>
+            <dd>Node and occlusion culling are on. Shadow distance and LOD bias default to <code>0</code>. Static impostors are off.</dd>
+            <dt><code>textures</code></dt>
+            <dd>Streaming is on with an automatic budget and no extra resolution cap. Manual mode starts at 256 MiB. The default upload budget is 4096 KiB per frame. Changes apply after <kbd>F3</kbd> + <kbd>T</kbd>.</dd>
+          </dl>
+          <details>
+            <summary>All configuration defaults</summary>
+            <pre tabindex="0" aria-label="Client configuration defaults"><code>renderMode = "AUTO"
+inventoryIconCache = true
+worldBatching = true
+modelRenderDistance = 0.0
+shaderGeometryCache = true
+gpuDeformation = true
+adaptiveAnimation = false
+developerMode = false
+shaderMaterialFormat = "LAB_PBR"
+transmissionQuality = "FULL"
+
+[visibility]
+nodeCulling = true
+occlusionCulling = true
+shadowRenderDistance = 0.0
+shadowLodBias = 0
+impostors = false
+impostorPixels = 24
+
+[textures]
+streaming = true
+budgetMode = "AUTO"
+manualBudgetMiB = 256
+maxResolution = 0
+uploadKiBPerFrame = 4096
+fullDetailDistance = 16.0
+idleSeconds = 30</code></pre>
+          </details>
+          <h3>Developer tools</h3>
+          <p>Run <code>/gltf developer on</code> once. The inspector then lists every model with its parts, materials, animations, memory use and problems, and shows a live preview. Overlays draw bounds, skeletons and wireframes in the world.</p>
+          <dl>
+            <dt><code>/gltf inspect</code></dt>
+            <dd>Open the inspector. You can also assign a key in the controls menu.</dd>
+            <dt><code>/gltf reload &lt;model&gt;</code></dt>
+            <dd>Load one model again without reloading all resources.</dd>
+            <dt><code>/gltf validate &lt;model&gt;</code> or <code>all</code></dt>
+            <dd>Check the files and print problems with a suggested fix.</dd>
+            <dt><code>/gltfprofile start 20</code></dt>
+            <dd>Measure frame times in the current scene for 20 seconds.</dd>
+            <dt><code>/gltfbenchmark start &lt;model&gt;</code></dt>
+            <dd>Draw many copies of one model and measure them. Add a count and a time in seconds if you like.</dd>
+          </dl>
+          <p>The same checks are available in code through <code>GltfApi.reload(handle)</code> and <code>GltfApi.validate(handle)</code>. Both return a future.</p>
         </section>
         <section id="troubleshooting">
           <h2>Troubleshoot a model</h2>
           <details><summary>The model is invisible</summary><p>Check the resource ID, including <code>models/gltf/</code> and the file extension. Reload client resources with <kbd>F3</kbd> + <kbd>T</kbd>, check <code>handle.isLoaded()</code> and read <code>handle.loadFailure()</code>. Verify the selected scene, scale and pose against the camera.</p></details>
-          <details><summary>A texture is missing or pink</summary><p>Check that each external URI resolves to an asset in the same namespace. For the baked loader, verify the specified Minecraft atlas sprite. For KTX2, supply an ordinary fallback image if the source should survive a codec or GPU upload failure.</p></details>
-          <details><summary>The model behaves differently under a shader pack</summary><p>Reproduce the same draw with the pack disabled and include the renderer, shader-pack version and render mode in your report. The client config includes <code>renderMode</code>, <code>shaderMaterialFormat</code>, <code>shaderGeometryCache</code>, <code>worldBatching</code>, <code>modelRenderDistance</code> and <code>inventoryIconCache</code>.</p></details>
+          <details><summary>A texture is missing or pink</summary><p>The part shows a checkerboard when its image is missing or damaged, and the client log says why. Check that each external URI resolves to an asset in the same namespace, or run <code>/gltf validate</code> with the model’s ID. For the baked loader, verify the specified Minecraft atlas sprite. For KTX2, supply an ordinary fallback image if the source should survive a codec or GPU upload failure.</p></details>
+          <details><summary>The model behaves differently under a shader pack</summary><p>Reproduce the same draw with the pack disabled and include the renderer, shader-pack version and render mode in your report. The settings <code>renderMode</code>, <code>shaderMaterialFormat</code>, <code>shaderGeometryCache</code> and <code>gpuDeformation</code> narrow the cause down.</p></details>
+          <details><summary>A model disappears behind a block</summary><p>Occlusion culling uses the terrain depth of the last few frames. A model can appear a few frames late when the block that hid it is removed. Set <code>occlusionCulling</code> to <code>false</code> to compare.</p></details>
           <details><summary>High-resolution textures slow down distant models</summary><p>For PNG and JPEG textures, leave <code>minFilter</code> unset or use <code>9987</code> for trilinear filtering. The renderer generates smaller mip levels for distant views. Explicit <code>9728</code> and <code>9729</code> filters keep sampling the full image. For KTX2 textures, export a mip chain with the asset.</p></details>
-          <details><summary>How do I measure render performance?</summary><p>Use <code>/gltfprofile start 20</code> in a world where you have command permissions to sample an existing scene. Run the same camera path and settings before comparing frame times. <code>/gltfbenchmark</code> offers a synthetic model workload.</p></details>
-          <p>Share the Minecraft, Forge and mod versions, the client log and a small asset you can redistribute when you <a href="https://github.com/danialisntcool/GLTF-Renderer-API/issues">report an issue</a>.</p>
+          <details><summary>How do I measure render performance?</summary><p>Use <code>/gltfprofile start 20</code> to sample an existing scene. Run the same camera path and settings before comparing frame times. <code>/gltfbenchmark start &lt;model&gt;</code> offers a synthetic workload.</p></details>
+          <p>Share the Minecraft, loader and mod versions, the client log and a small asset you can redistribute when you <a href="https://github.com/danialisntcool/GLTF-Renderer-API/issues">report an issue</a>.</p>
         </section>
       </div>
     </div>
   </main>
   <footer>
-    <div class="wrap">
-      <figure class="credit">
-        <img src="openai.png" alt="" width="608" height="328" loading="lazy">
-        <figcaption>Made with help from OpenAI.</figcaption>
-      </figure>
-    </div>
     <div class="wrap">
       <span>© 2026 Uncool Labs</span>
       <nav aria-label="Support and licensing">

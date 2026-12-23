@@ -1,0 +1,157 @@
+import java.nio.file.FileSystems
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.util.jar.Manifest
+
+// Used by forge and neoforge. Both compile the sources in common/ against their own Minecraft version.
+version = mod_version
+group = mod_group_id
+
+def generatedModMetadata = layout.buildDirectory.dir('generated/sources/modMetadata')
+def generatedTemplates = layout.buildDirectory.dir('generated/sources/templates')
+
+sourceSets {
+    main {
+        java.srcDirs rootProject.file('common/src/main/java'), generatedModMetadata, generatedTemplates
+        resources.srcDir rootProject.file('common/src/main/resources')
+    }
+    test {
+        java.srcDir rootProject.file('common/src/test/java')
+        resources.srcDir rootProject.file('common/src/test/resources')
+    }
+}
+
+tasks.register('generateModMetadata') {
+    def values = [mod_id: mod_id, mod_name: mod_name, mod_version: mod_version, support_url: support_url, package: "${mod_base_package}.generated"]
+    def limits = [
+            'int MAX_RESOURCE_BYTES'             : "${gltf_max_resource_mebibytes} * 1024 * 1024",
+            'int MAX_DECODED_BUFFER_BYTES'       : "${gltf_max_decoded_buffer_mebibytes} * 1024 * 1024",
+            'long MAX_DECODED_MODEL_BYTES'       : "${gltf_max_decoded_model_mebibytes}L * 1024 * 1024",
+            'int POSE_CACHE_ENTRIES'             : gltf_pose_cache_entries,
+            'float ENVIRONMENT_STRENGTH'         : "${gltf_environment_strength}F",
+            'int STAGING_BYTES'                  : "${gltf_staging_mebibytes} * 1024 * 1024",
+            'long GPU_STREAM_CACHE_BYTES'        : "${gltf_gpu_stream_cache_mebibytes}L * 1024 * 1024",
+            'float GUI_ENVIRONMENT_STRENGTH'     : "${gltf_gui_environment_strength}F",
+            'long ICON_CACHE_BYTES'              : "${gltf_icon_cache_mebibytes}L * 1024 * 1024",
+            'int ICON_CACHE_ENTRIES'             : gltf_icon_cache_entries,
+            'int ICON_MAX_RESOLUTION'            : gltf_icon_max_resolution,
+            'int WORLD_QUEUE_LIMIT'              : gltf_world_queue_limit,
+            'long STATIC_ATTRIBUTE_CACHE_BYTES'  : "${gltf_static_attribute_cache_mebibytes}L * 1024 * 1024",
+    ]
+    inputs.property('values', values)
+    inputs.property('limits', limits)
+    outputs.dir(generatedModMetadata)
+    doLast {
+        def folder = generatedModMetadata.get().dir(values['package'].replace('.', '/')).asFile
+        folder.mkdirs()
+        new File(folder, 'ModMetadata.java').text = """package ${values['package']};
+
+public final class ModMetadata {
+    public static final String MOD_ID = "${values.mod_id}";
+    public static final String MOD_NAME = "${values.mod_name}";
+    public static final String MOD_VERSION = "${values.mod_version}";
+    public static final String SUPPORT_URL = "${values.support_url}";
+${limits.collect { name, value -> "    public static final ${name} = ${value};" }.join('\n')}
+
+    private ModMetadata() {
+    }
+}
+"""
+    }
+}
+
+// The config class differs only in the name of the loader's config API.
+tasks.register('generateTemplates', Copy) {
+    def values = [config_package: config_package, config_class: config_class]
+    inputs.properties values
+    from rootProject.file('common/src/templates')
+    into generatedTemplates
+    expand values
+}
+
+tasks.named('compileJava').configure {
+    dependsOn 'generateModMetadata', 'generateTemplates'
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+    options.compilerArgs += ['-Xlint:deprecation']
+}
+
+dependencies {
+    testImplementation 'org.junit.jupiter:junit-jupiter:5.10.2'
+}
+
+tasks.withType(Test).configureEach {
+    useJUnitPlatform()
+    // One test loads images up to the limit of a model.
+    maxHeapSize = '1200m'
+    systemProperty 'gltf.test.sources', rootProject.file('common/src/main').absolutePath
+}
+
+tasks.withType(Jar).configureEach {
+    archiveVersion = "V${mod_version}R"
+    if (name in ['jar', 'jarJar', 'sourcesJar']) {
+        from(rootProject.files('LICENSE.txt', 'THIRD_PARTY_NOTICES.txt')) {
+            into 'META-INF'
+        }
+        from(rootProject.file('third_party_licenses')) {
+            into 'META-INF/third_party_licenses'
+        }
+    }
+    if (name == 'sourcesJar') dependsOn 'generateModMetadata', 'generateTemplates'
+}
+
+// The LWJGL bindings are named modules that require org.lwjgl. A dedicated server has no LWJGL and would refuse to start.
+// Without the descriptor they keep their names, so the loader still finds duplicates in other mods.
+// Raise the nestedModules input in both build files when this changes.
+ext.relaxNestedModules = { File archive ->
+    FileSystems.newFileSystem(archive.toPath(), (ClassLoader) null).withCloseable { outer ->
+        Files.newDirectoryStream(outer.getPath('META-INF/jarjar'), 'lwjgl-*.jar').withCloseable { it.toList() }.each { nested ->
+            def copy = Files.createTempFile('nested', '.jar')
+            try {
+                Files.copy(nested, copy, StandardCopyOption.REPLACE_EXISTING)
+                FileSystems.newFileSystem(copy, (ClassLoader) null).withCloseable { inner ->
+                    Files.delete(inner.getPath('META-INF/versions/9/module-info.class'))
+                    def file = inner.getPath('META-INF/MANIFEST.MF')
+                    def manifest = Files.newInputStream(file).withCloseable { new Manifest(it) }
+                    def library = nested.fileName.toString().replaceFirst(/^lwjgl-(\w+)-.*/, '$1')
+                    manifest.mainAttributes.putValue('Automatic-Module-Name', "org.lwjgl.${library}")
+                    Files.newOutputStream(file).withCloseable { manifest.write(it) }
+                }
+                Files.copy(copy, nested, StandardCopyOption.REPLACE_EXISTING)
+            } finally {
+                Files.delete(copy)
+            }
+        }
+    }
+}
+
+tasks.named('processResources', ProcessResources).configure {
+    def values = [mod_id: mod_id, mod_name: mod_name, mod_license: mod_license, mod_version: mod_version, mod_authors: mod_authors, mod_credits: mod_credits,
+                  mod_description: mod_description, github_repository_url: github_repository_url, homepage_url: homepage_url,
+                  minecraft_version_range: minecraft_version_range, loader_range: loader_range, platform_version_range: platform_version_range]
+    inputs.properties values
+    filesMatching(['META-INF/*mods.toml', 'pack.mcmeta']) {
+        expand values
+    }
+}
+
+def smokeLauncher = javaToolchains.launcherFor(java.toolchain)
+
+tasks.register('ktxDecoderSmoke', JavaExec) {
+    javaLauncher.set(smokeLauncher)
+    dependsOn 'testClasses'
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'me.danialisntcool.gltfapi.client.gltf.KtxDecoderSmoke'
+    args providers.gradleProperty('ktx_test_file').getOrElse('')
+}
+
+tasks.register('gltfShaderCompileSmoke', JavaExec) {
+    javaLauncher.set(smokeLauncher)
+    dependsOn 'testClasses'
+    classpath = sourceSets.test.runtimeClasspath
+    systemProperty 'gltf.test.compute', providers.gradleProperty('gltf_compute').getOrElse('false')
+    mainClass = 'me.danialisntcool.gltfapi.GltfShaderCompileSmoke'
+    if (providers.gradleProperty('gltf_reference_jar').isPresent()) args providers.gradleProperty('gltf_reference_jar').get()
+}

@@ -1,0 +1,126 @@
+plugins {
+    id 'java-library'
+    id 'idea'
+    id 'maven-publish'
+    id 'net.neoforged.moddev' version '2.0.151'
+}
+
+base.archivesName = "GLTFRA-NEOFORGE-${minecraft_version}"
+java {
+    toolchain.languageVersion = JavaLanguageVersion.of(21)
+    withSourcesJar()
+}
+
+apply from: rootProject.file('gradle/shared.gradle')
+
+def osName = System.getProperty('os.name').toLowerCase(Locale.ROOT)
+def osArch = System.getProperty('os.arch').toLowerCase(Locale.ROOT)
+def nativeOs = osName.startsWith('windows') ? 'windows' : osName.startsWith('mac') ? 'macos' : osName.startsWith('linux') ? 'linux' : null
+def nativeArch = osArch in ['aarch64', 'arm64'] ? '-arm64' : osArch in ['amd64', 'x86_64'] ? '' : null
+def nativeClassifier = nativeOs != null && nativeArch != null ? "natives-${nativeOs}${nativeArch}" : null
+
+neoForge {
+    version = neoforge_version
+    runs {
+        configureEach {
+            gameDirectory = project.file('run')
+            systemProperty 'neoforge.enabledGameTestNamespaces', mod_id
+        }
+        client {
+            client()
+            jvmArgument "-Xmx${minecraft_client_max_heap}"
+        }
+        server {
+            server()
+            programArgument '--nogui'
+        }
+        gameTestServer {
+            type = 'gameTestServer'
+        }
+    }
+    mods {
+        "${mod_id}" {
+            sourceSet sourceSets.main
+        }
+    }
+    unitTest {
+        enable()
+        testedMod = mods."${mod_id}"
+    }
+}
+
+repositories {
+    mavenCentral()
+}
+
+dependencies {
+    def libraries = ["dev.fileformat:drako:${drako_version}", "org.lwjgl:lwjgl-meshoptimizer:${neoforge_meshoptimizer_version}",
+                     "org.lwjgl:lwjgl-ktx:${neoforge_ktx_version}"]
+    if (nativeClassifier != null) libraries += libraries.findAll { it.startsWith('org.lwjgl') }.collect { "${it}:${nativeClassifier}" }
+    libraries.each {
+        implementation(it) { transitive = false }
+        additionalRuntimeClasspath(it) { transitive = false }
+    }
+    jarJar("dev.fileformat:drako") {
+        version { strictly drako_version_range; prefer drako_version }
+        transitive = false
+    }
+    jarJar("org.lwjgl:lwjgl-meshoptimizer") {
+        version { strictly "[${neoforge_meshoptimizer_version}]"; prefer neoforge_meshoptimizer_version }
+        transitive = false
+    }
+    jarJar("org.lwjgl:lwjgl-ktx") {
+        version { strictly "[${neoforge_ktx_version}]"; prefer neoforge_ktx_version }
+        transitive = false
+    }
+    jarJar project(':native_bundle:neoforge')
+}
+
+// Servers have no LWJGL, which the bindings need.
+configurations.matching { it.name in ['serverLegacyClasspath', 'gameTestServerLegacyClasspath'] }.configureEach {
+    exclude group: 'org.lwjgl'
+}
+
+tasks.named('jar', Jar).configure {
+    inputs.property('nestedModules', 1)
+    doLast {
+        relaxNestedModules(archiveFile.get().asFile)
+    }
+    manifest {
+        attributes([
+                'Specification-Title'   : mod_id,
+                'Specification-Vendor'  : copyright_holder,
+                'Specification-Version' : '1',
+                'Implementation-Title'  : mod_name,
+                'Implementation-Version': mod_version,
+                'Implementation-Vendor' : copyright_holder
+        ])
+    }
+}
+
+publishing {
+    publications {
+        register('mavenJava', MavenPublication) {
+            artifactId = "${mod_artifact_name}-neoforge-${minecraft_version}"
+            from components.java
+            pom {
+                name = mod_name
+                description = mod_description
+                url = github_repository_url
+                licenses {
+                    license {
+                        name = mod_license
+                        url = "${github_repository_url}/blob/main/LICENSE.txt"
+                        distribution = 'repo'
+                    }
+                }
+            }
+        }
+    }
+    repositories {
+        maven {
+            name = 'localBuild'
+            url = rootProject.layout.buildDirectory.dir('maven')
+        }
+    }
+}

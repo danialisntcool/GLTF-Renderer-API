@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="How to move a mod or modpack from glTF Renderer API 1.x to 2.0.">
+  <title>Migrate to 2.0 – glTF Renderer API</title>
+  <link rel="icon" type="image/svg+xml" href="logo.svg">
+  <link rel="stylesheet" href="site.css">
+  <script src="guide.js" defer></script>
+</head>
+<body id="top">
+  <a class="skip" href="#players">Skip to documentation</a>
+  <header class="masthead">
+    <div class="wrap">
+      <a class="brand" href="index.html"><img src="logo.svg" alt="" width="32" height="32">glTF Renderer API</a>
+      <nav aria-label="Project">
+        <a href="index.html">Documentation</a>
+        <a href="https://github.com/danialisntcool/GLTF-Renderer-API">GitHub</a>
+        <a href="https://github.com/danialisntcool/GLTF-Renderer-API/releases">Releases</a>
+        <a href="https://www.curseforge.com/minecraft/mc-mods/gltf-renderer-api">CurseForge</a>
+      </nav>
+    </div>
+  </header>
+  <main class="wrap">
+    <div class="page-title">
+      <h1>Migrate from 1.x to 2.0</h1>
+      <p class="intro">Use one file for players and servers. If you build an addon, switch to the developer JAR for your loader and check how your models render.</p>
+    </div>
+    <div class="docs">
+      <div class="contents">
+        <button class="menu" type="button" aria-controls="topics" aria-expanded="false" hidden>On this page</button>
+        <nav id="topics" class="toc" aria-label="Migration guide">
+        <strong>On this page</strong>
+        <a href="#players">Players and modpacks</a>
+        <a href="#build">Update your build</a>
+        <a href="#behavior">Changed behavior</a>
+        <a href="#look">Models that look different</a>
+        <a href="#new">Worth adopting</a>
+        <a href="#neoforge">Port to NeoForge 1.21.1</a>
+        </nav>
+      </div>
+      <div class="content">
+        <section id="players">
+          <h2>Players and modpacks</h2>
+          <ol>
+            <li>Remove the old <code>gltf_renderer_api-1.x.jar</code> from <code>mods/</code>. Both loaders selected 2.0.0 when both files were present in testing. Keeping one copy makes updates easier to track.</li>
+            <li>Add <code>GLTFRA-ML-V2.0.0R.jar</code>. The same file works on Forge 1.20.1 and NeoForge 1.21.1.</li>
+            <li>If your server uses the library, update it and every player’s client together. The library accepts 2.0.x peers on the same loader and game version. A player with the library can join a server without it.</li>
+          </ol>
+          <h3>Dedicated server startup</h3>
+          <p>Forge 1.20.1 servers with 1.1.0 could stop at <code>Module org.lwjgl not found, required by org.lwjgl.ktx</code>. Version 2.0.0 packages the bindings so neither server needs the client graphics modules. Install the universal file on the server and keep rendering code on the client. See <a href="index.html#sides">what can run on both sides</a>.</p>
+          <p>Your settings stay in <code>config/gltf_renderer_api-client.toml</code>. The game adds the new entries when it starts.</p>
+        </section>
+        <section id="build">
+          <h2>Update your build</h2>
+          <p>Compile against the developer JAR for your version. The file on CurseForge contains both versions in separate folders, so a compiler does not find the classes in it. See <a href="index.html#setup">Set up the dependency</a> for the new coordinates.</p>
+          <p>On Forge 1.20.1, the <code>me.danialisntcool.gltfapi.api</code> package tree retains the public classes and methods from 1.1.0. Four methods can now be overridden. Some internals under <code>me.danialisntcool.gltfapi.client</code> changed. Recompile and test addons that use them. Set <code>versionRange="[2.0.0,)"</code> when using 2.0 features.</p>
+        </section>
+        <section id="behavior">
+          <h2>Changed behavior</h2>
+          <dl>
+            <dt>Return values</dt>
+            <dd><code>render</code>, <code>renderWorld</code>, <code>renderBuffered</code> and <code>renderLod</code> return <code>false</code> when a model is missing or culled. In 1.x, <code>render</code> returned <code>true</code> for a culled model. If you draw a placeholder for missing models, call <code>GltfApi.draw</code> and compare with <code>NOT_LOADED</code>.</dd>
+            <dt>Batches</dt>
+            <dd><code>renderBatch</code> counts only visible models.</dd>
+            <dt>Missing textures</dt>
+            <dd>A missing, damaged or oversized texture no longer stops the model from loading. The part shows a checkerboard or a neutral value, and the log says why.</dd>
+            <dt>Memory limit</dt>
+            <dd>Each model has two 512 MiB limits. One covers decoded data and the other covers its buffers and images combined.</dd>
+            <dt>Commands</dt>
+            <dd><code>/gltfprofile</code> and <code>/gltfbenchmark</code> no longer need operator rights.</dd>
+            <dt>KTX2 formats</dt>
+            <dd>KTX2 images must use BasisU, 8-bit channels, BC1, BC3 or BC7. Supply a PNG or JPEG fallback for other formats. The uploader now uses a different path. Linux verification is still pending.</dd>
+          </dl>
+        </section>
+        <section id="look">
+          <h2>Models that look different</h2>
+          <dl>
+            <dt>Rotated textures</dt>
+            <dd>Version 1.x applied <code>KHR_texture_transform</code> rotation in the opposite direction. Check logos and other directional textures against your authoring tool. Undo any rotation you added to compensate for 1.x.</dd>
+            <dt>Glass and transparency</dt>
+            <dd>On Fabulous graphics, water behind glass and other blended surfaces stays visible. Check models that relied on the previous draw order.</dd>
+            <dt>Models without normals</dt>
+            <dd>They are shaded flat, as glTF requires. Export normals if you want a smooth surface.</dd>
+            <dt>Baked models with <code>"gui_light": "front"</code></dt>
+            <dd>1.x swapped two settings, so these items were lit like blocks in the inventory. They are now lit from the front.</dd>
+            <dt>Layered materials</dt>
+            <dd>Clearcoat, transmission, volume, sheen, specular and emissive strength are drawn now. 1.x ignored them. Remove the extension from the file to get the old look.</dd>
+            <dt>Enchanted items and armor</dt>
+            <dd><code>GltfItemRenderer</code> and <code>GltfArmorLayer</code> show the enchantment glint. Override <code>glint</code> and return <code>false</code> to turn it off.</dd>
+          </dl>
+        </section>
+        <section id="new">
+          <h2>Worth adopting</h2>
+          <ul>
+            <li>Replace hand-written animation blending with <a href="index.html#animation"><code>GltfAnimationController</code></a>.</li>
+            <li>Replace extra renderers for different models with an override of <code>model(entity)</code>.</li>
+            <li>Replace long <code>GltfMaterial</code> constructor calls with <code>GltfMaterialBuilder</code>.</li>
+            <li>Replace distance checks with <a href="index.html#distance"><code>GltfScreenLod</code></a>.</li>
+            <li>Use <code>GltfApi.submit</code> or <code>renderWorld</code> for world draws that can share a batch.</li>
+            <li>Run <code>/gltf validate all</code> on your models once.</li>
+          </ul>
+        </section>
+        <section id="neoforge">
+          <h2>Port to NeoForge 1.21.1</h2>
+          <p>Packages, class names and method names of this library are the same, so most rendering code only needs the usual Minecraft changes.</p>
+          <ul>
+            <li>Create resource locations with <code>ResourceLocation.fromNamespaceAndPath</code>.</li>
+            <li>Register item renderers in <code>RegisterClientExtensionsEvent</code>.</li>
+            <li>Minecraft 1.21 keeps the camera rotation outside the pose stack. The library handles this. Check your own code if it reads the camera direction from the pose stack.</li>
+            <li><code>GltfBlockEntityRenderer</code> supplies the render bounding box itself. Override <code>renderBounds</code> for models that move far from their block.</li>
+            <li>Baked model JSON files stay the same.</li>
+          </ul>
+        </section>
+      </div>
+    </div>
+  </main>
+  <footer>
+    <div class="wrap">
+      <span>© 2026 Uncool Labs</span>
+      <nav aria-label="Support and licensing">
+        <a href="https://github.com/danialisntcool/GLTF-Renderer-API/blob/main/LICENSE.txt">MIT License</a>
+        <a href="https://github.com/danialisntcool/GLTF-Renderer-API/blob/main/THIRD_PARTY_NOTICES.txt">Third-party notices</a>
+        <a href="https://discord.gg/2bfE2Ku3He">Discord</a>
+      </nav>
+    </div>
+  </footer>
+</body>
+</html>

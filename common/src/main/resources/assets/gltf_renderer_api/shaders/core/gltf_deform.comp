@@ -1,0 +1,79 @@
+#version 430 core
+#moj_import <gltf_renderer_api:gltf_pose.glsl>
+
+layout(local_size_x = 64) in;
+layout(std430, binding = 0) readonly buffer Source { uint vertices[]; };
+layout(std430, binding = 1) readonly buffer Indices { uint indices[]; };
+layout(std430, binding = 2) buffer OutputVertices { uint result[]; };
+layout(std430, binding = 3) readonly buffer Surface { uint surface[]; };
+
+uniform int TriangleCount;
+uniform int OutputStride;
+uniform int SurfaceStride;
+
+vec3 unitVector(vec3 v) {
+    float d = dot(v, v);
+    return d > 0.0 ? v * inversesqrt(d) : vec3(0);
+}
+
+void storeTangent(int dst, vec4 tangent) {
+    uint value = packSnorm4x8(tangent);
+    result[dst+12] = (result[dst+12] & 0xffffu) | (value << 16);
+    result[dst+13] = (result[dst+13] & 0xffff0000u) | (value >> 16);
+}
+
+vec4 inputVector(int address) {
+    return uintBitsToFloat(uvec4(vertices[address], vertices[address+1], vertices[address+2], vertices[address+3]));
+}
+
+void main() {
+    int triangle = int(gl_GlobalInvocationID.x);
+    if (triangle >= TriangleCount) return;
+    vec3 p[3];
+    vec3 n[3];
+    vec2 uv[3];
+    int first = triangle * 3;
+    for (int corner = 0; corner < 3; ++corner) {
+        int index = int(indices[first + corner]);
+        int src = index * (HasSkin == 0 ? 9 : 17);
+        int dst = (first + corner) * OutputStride;
+        vec3 position = inputVector(src).xyz;
+        vec3 normal = unpackSnorm4x8(vertices[src + 8]).xyz;
+        vec4 joints = vec4(0);
+        vec4 weights = vec4(0);
+        if (HasSkin != 0) {
+            joints = inputVector(src + 9);
+            weights = inputVector(src + 13);
+        }
+        if (SurfaceStride > 0) {
+            int address = index * SurfaceStride;
+            vec4 tangent = vec4(unpackSnorm2x16(surface[address]), unpackSnorm2x16(surface[address + 1]));
+            deform(index, 0, joints, weights, position, normal, tangent);
+            storeTangent(dst, vec4(unitVector(tangent.xyz), tangent.w < 0.0 ? -1.0 : 1.0));
+        } else {
+            deform(index, 0, joints, weights, position, normal);
+        }
+        p[corner] = position;
+        n[corner] = unitVector(normal);
+        result[dst] = floatBitsToUint(position.x);
+        result[dst+1] = floatBitsToUint(position.y);
+        result[dst+2] = floatBitsToUint(position.z);
+        result[dst+8] = packSnorm4x8(vec4(n[corner], 0));
+        uv[corner] = uintBitsToFloat(uvec2(result[dst+4], result[dst+5]));
+    }
+    if (OutputStride != 14 || SurfaceStride > 0) return;
+
+    // The extended entity layout packs the tangent at byte 50 across two words.
+    vec3 a = p[1] - p[0], b = p[2] - p[0];
+    vec2 u = uv[1] - uv[0], v = uv[2] - uv[0];
+    float det = u.x * v.y - v.x * u.y;
+    float inverseDet = det == 0.0 ? 1.0 : 1.0 / det;
+    vec3 t = (v.y * a - u.y * b) * inverseDet;
+    vec3 bitangent = (u.x * b - v.x * a) * inverseDet;
+    for (int corner = 0; corner < 3; ++corner) {
+        vec3 normal = n[corner];
+        vec3 tangent = unitVector(t - normal * dot(t, normal));
+        float signValue = dot(bitangent, cross(tangent, normal)) < 0.0 ? -1.0 : 1.0;
+        storeTangent((first + corner) * OutputStride, vec4(tangent, signValue));
+    }
+}

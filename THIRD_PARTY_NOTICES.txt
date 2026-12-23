@@ -1,42 +1,79 @@
 glTF Renderer API Third-Party Notices
 
-The glTF Renderer API contains, distributes, or credits the following third-party components and assets. Each remains governed by its own terms.
+glTF Renderer API contains, distributes or credits the components and assets below. Each one remains under its own terms.
+The full licence texts are in third_party_licenses/ in the source and in META-INF/third_party_licenses/ in the JAR files.
+
+1. Libraries in the JAR files
 
 Drako 1.4.2
+Copyright (c) 2024 Openize Pty Ltd
 Project: https://github.com/fileformat-drako/FileFormat.Drako-for-Java
-Publisher: FileFormat / Openize Pty Ltd.
-License: MIT License
-License source: https://raw.githubusercontent.com/fileformat-drako/FileFormat.Drako-for-Java/main/LICENSE
-The MIT License text is included in third_party_licenses/MIT.txt.
+License: MIT (Drako-MIT.txt)
 
-Lightweight Java Game Library bindings
-Components: lwjgl-ktx 3.3.2 and lwjgl-meshoptimizer 3.3.1
-Project: https://github.com/LWJGL/lwjgl3
+LWJGL bindings
+Components: lwjgl-ktx 3.3.2 and lwjgl-meshoptimizer 3.3.1 for Forge 1.20.1, both at 3.3.3 for NeoForge 1.21.1
 Copyright (c) 2012-present Lightweight Java Game Library. All rights reserved.
-License: BSD 3-Clause License
-The complete license text is included in third_party_licenses/LWJGL-BSD-3-Clause.txt.
+Project: https://github.com/LWJGL/lwjgl3
+License: BSD 3-Clause (LWJGL-BSD-3-Clause.txt)
+Packaging changes: Each loader bundles the lwjgl-ktx and lwjgl-meshoptimizer Java bindings. The build removes
+META-INF/versions/9/module-info.class from both binding JARs and sets Automatic-Module-Name to org.lwjgl.ktx
+or org.lwjgl.meshoptimizer. This lets dedicated servers start without resolving the client-only org.lwjgl module.
+These changes affect the Java bindings only. The native binaries are unchanged.
 
-meshoptimizer
+2. Native code
+
+The JAR files contain native libraries built by the LWJGL project for Windows, Linux and macOS. They are unmodified.
+
+meshoptimizer 0.17 (Forge 1.20.1) and 0.19 (NeoForge 1.21.1)
+Copyright (c) 2016-2023 Arseny Kapoulkine
 Project: https://github.com/zeux/meshoptimizer
-Copyright (c) 2016-2026 Arseny Kapoulkine
-License: MIT License
-The MIT License text is included in third_party_licenses/MIT.txt.
+License: MIT (meshoptimizer-MIT.txt)
 
-KTX-Software and Basis Universal transcoding support
+libktx from KTX-Software 4.1.0-rc3 (Forge 1.20.1) and 4.3.0-alpha3 (NeoForge 1.21.1)
+Copyright The Khronos Group Inc., Mark Callow and the KTX-Software contributors
 Project: https://github.com/KhronosGroup/KTX-Software
-Copyright holders include The Khronos Group Inc., Mark Callow, and KTX-Software contributors.
-License: Apache License 2.0 for the KTX library components distributed here.
-The complete license text is included in third_party_licenses/Apache-2.0.txt.
-KTX-Software contains additional separately licensed development and test material. The glTF Renderer API native bundle distributes the LWJGL-built KTX runtime libraries, not the KTX-Software source tree or its test assets.
+License: Apache License 2.0 (Apache-2.0.txt)
+
+libktx is built from the following code by other authors.
+
+  Basis Universal
+  Copyright 2019-2020 Binomial LLC
+  Project: https://github.com/BinomialLLC/basis_universal
+  License: Apache License 2.0 (Apache-2.0.txt)
+
+  ASTC Encoder
+  Copyright 2011-2023 Arm Limited
+  Project: https://github.com/ARM-software/astc-encoder
+  License: Apache License 2.0 (Apache-2.0.txt)
+
+  Zstandard
+  Copyright (c) 2016-present, Facebook, Inc. All rights reserved.
+  Project: https://github.com/facebook/zstd
+  License: BSD 3-Clause (Zstandard-BSD-3-Clause.txt)
+
+  Ericsson texture decoder (etcdec.cxx)
+  (C) Ericsson AB 2013. All Rights Reserved.
+  License: Ericsson Software License Agreement (Ericsson-ETC-SLA.txt)
+  The native libktx binaries include this proprietary decoder. The Ericsson agreement limits the binary grant
+  to products that compress or decompress textures under the Khronos OpenGL, OpenGL ES and WebGL specifications.
+  This distribution includes no Ericsson source code. The agreement separately restricts redistribution of
+  etcdec.cxx in source form. The project MIT license does not extend to the decoder.
+  Source of terms: https://github.com/Ericsson/ETCPACK/blob/master/source/etcdec.cxx
+
+  uthash
+  Copyright (c) 2003-2010, Troy D. Hanson. All rights reserved.
+  Project: https://troydhanson.github.io/uthash/
+  License: BSD 1-Clause (uthash-BSD-1-Clause.txt)
+
+3. Assets
 
 Mini Simple Character (Free Demo + Animations)
-Author: joaobaltieri
-Author profile: https://sketchfab.com/joaobaltieri
+Author: joaobaltieri, https://sketchfab.com/joaobaltieri
 Source: https://sketchfab.com/3d-models/mini-simple-character-free-demo-animations-ffcb3490d35148a5951d3b32d1e5a7cb
-License: Creative Commons Attribution 4.0 International (CC BY 4.0)
-License: https://creativecommons.org/licenses/by/4.0/
-The asset is packaged as optional test content for the renderer. Uncool Labs does not claim authorship or exclusive rights over it.
+License: Creative Commons Attribution 4.0 International, https://creativecommons.org/licenses/by/4.0/
+The model is the test character of this mod. Uncool Labs does not claim authorship of it.
 
-Minecraft, Minecraft Forge, Embeddium, Oculus, Iris, and other names belong to their respective owners. Their mention indicates compatibility or a development dependency and does not imply ownership or endorsement.
+4. Names
 
-The OpenAI logo belongs to OpenAI and appears in the project documentation to credit development assistance.
+Minecraft, Forge, NeoForge, Embeddium, Oculus, Iris and other names belong to their respective owners. Naming them
+describes compatibility and does not imply ownership or endorsement.

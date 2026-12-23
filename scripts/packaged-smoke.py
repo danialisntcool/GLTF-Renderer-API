@@ -1,4 +1,4 @@
-"""Install an isolated Forge client and test the reobfuscated mod JAR."""
+"""Start the packaged mod in an isolated Forge or NeoForge client and check that it loads test models."""
 import argparse
 import base64
 import json
@@ -26,10 +26,12 @@ MESHOPT_POSITIONS = base64.b64decode(
     "oAAAATAAAAD/ATAAAAB9AAABPAAAAP//ATwAAAB+fQAAAQwAAAD/AQwAAAB+"
     "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAA="
 )
+# Minecraft version, loader version, Java version
+LOADERS = {"forge": ("1.20.1", "47.4.23", 17), "neoforge": ("1.21.1", "21.1.268", 21)}
 NAMESPACE = "gltf_smoke"
 PACK_NAME = "gltf-smoke"
 LOGGER = "GltfModelManager/"
-REJECTED_MODELS = {"oversized_ktx.gltf", "oversized_png.gltf"}
+OVERSIZED_MODELS = {"oversized_ktx.gltf", "oversized_png.gltf"}
 
 
 def write_json(path, data):
@@ -79,7 +81,7 @@ def write_pack(game):
     pack = game / "resourcepacks" / PACK_NAME
     models = pack / "assets" / NAMESPACE / "models/gltf"
     models.mkdir(parents=True)
-    write_json(pack / "pack.mcmeta", {"pack": {"pack_format": 15, "description": "glTF packaging test"}})
+    write_json(pack / "pack.mcmeta", {"pack": {"pack_format": 15, "supported_formats": [15, 34], "description": "glTF packaging test"}})
 
     basis = {"extensions": {"KHR_texture_basisu": {"source": 0}}}
     for name, image in (("basis", BASIS_TEXTURE), ("oversized_ktx", BASIS_TEXTURE)):
@@ -95,6 +97,21 @@ def write_pack(game):
     (models / "broken.ktx2").write_bytes(b"Invalid KTX2 test data")
     write_json(models / "fallback.gltf", textured_triangle(
         [dict(basis, source=1)], [{"uri": "broken.ktx2", "mimeType": "image/ktx2"}, {"uri": "fallback.png"}]))
+
+    variant = textured_triangle([{"source": 0}], [{"uri": "fallback.png"}])
+    extension = "KHR_materials_variants"
+    variant["extensionsUsed"] = [extension]
+    variant["extensionsRequired"] = [extension]
+    variant["extensions"] = {extension: {"variants": [{"name": "Paint"}]}}
+    variant["materials"].insert(0, {"name": "Base"})
+    variant["meshes"][0]["primitives"][0]["extensions"] = {
+        extension: {"mappings": [{"material": 1, "variants": [0]}]}}
+    write_json(models / "variants.gltf", variant)
+
+    row = bytes([0]) + bytes([56, 110, 255, 255, 75, 210, 20, 255]) * 512
+    (models / "shared.png").write_bytes(png(1024, 1024, row * 1024))
+    for name in ("shared_a", "shared_b"):
+        write_json(models / f"{name}.gltf", textured_triangle([{"source": 0}], [{"uri": "shared.png"}]))
 
     (models / "oversized.png").write_bytes(png(12000, 12000, rgba))
     write_json(models / "oversized_png.gltf", textured_triangle([{"source": 0}], [{"uri": "oversized.png"}]))
@@ -127,20 +144,25 @@ def check_log(log):
     failed = set(re.findall(r"Could not prepare glTF model " + NAMESPACE + r":models/gltf/([a-z_]+\.gltf)\.", log))
     fallback = any(f"{NAMESPACE}/models/gltf/fallback.gltf/" in line and "using its glTF fallback" in line
                    for line in entries)
-    guards = re.findall(r"Could not load texture .*oversized_(?:ktx|png)\.gltf/\d+: "
-                        r"(?:glTF texture exceeds the decoded image size limit|Invalid glTF texture dimensions)", log)
+    guards = set(re.findall(r"Drawing " + NAMESPACE + r":models/gltf/(oversized_[a-z]+\.gltf) without texture \S+: "
+                            r"(?:glTF texture exceeds the decoded image size limit|Invalid glTF texture dimensions)", log))
+    storage = next((re.search(r"glTF textures: (\d+) model references, (\d+) unique, (\d+) bytes", line)
+                    for line in reversed(entries) if "glTF textures: " in line), None)
+    if storage is None or int(storage[1]) <= int(storage[2]):
+        raise RuntimeError("The two models using shared.png did not share a texture")
+    print(storage[0])
     loaded, failures = map(int, result.groups())
-    if (discovered is None or loaded < 3 or loaded + failures != int(discovered[1]) or
-            failed != REJECTED_MODELS or failures != len(REJECTED_MODELS) or not fallback or len(guards) != 2):
+    if (discovered is None or loaded < 4 or loaded + failures != int(discovered[1]) or
+            failed or failures or not fallback or guards != OVERSIZED_MODELS):
         raise RuntimeError(f"Expected both texture guards and fallback, found {loaded} loaded, "
                            f"{failures} failed, fixture failures {sorted(failed)}, "
                            f"{len(guards)} texture guards and fallback={fallback}")
-    print(f"Forge loaded {loaded} models and rejected both oversized texture fixtures.")
+    print(f"The game loaded {loaded} models and replaced both oversized textures.")
     return True
 
 
 def run_game(command, game, timeout):
-    # The full Forge classpath can exceed the Windows process command-line limit.
+    # The full classpath can exceed the Windows process command-line limit.
     file = game / "java.args"
 
     def quote(arg):
@@ -158,12 +180,16 @@ def run_game(command, game, timeout):
                     return
                 exit_code = process.poll()
                 if exit_code is not None:
-                    raise RuntimeError(f"Forge exited before model loading finished (exit {exit_code})")
+                    raise RuntimeError(f"The game exited before model loading finished (exit {exit_code})")
                 time.sleep(0.5)
-            raise TimeoutError("Time limit reached waiting for Forge to load the fixture pack")
+            raise TimeoutError("Time limit reached waiting for the game to load the fixture pack")
         except (RuntimeError, TimeoutError):
-            log = latest if latest.is_file() else console
-            print("\n".join(log.read_text(encoding="utf-8", errors="replace").splitlines()[-100:]))
+            for log in (latest, console, *game.glob("hs_err_pid*.log")):
+                if not log.is_file():
+                    continue
+                lines = log.read_text(encoding="utf-8", errors="replace").splitlines()
+                excerpt = lines[:35] if log.name.startswith("hs_err_pid") else lines[-100:]
+                print(log.name, "\n".join(excerpt), sep="\n")
             raise
         finally:
             if process.poll() is None:
@@ -177,45 +203,49 @@ def run_game(command, game, timeout):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--jar", required=True, type=Path, help="Reobfuscated Jar-in-Jar mod artifact")
+    parser.add_argument("--jar", required=True, type=Path, help="Release JAR, or the full JAR of one loader")
+    parser.add_argument("--loader", choices=LOADERS, default="forge")
     parser.add_argument("--runtime", type=Path, default=Path("build/packaged-smoke/runtime"),
-                        help="Directory for the isolated Minecraft and Forge installation")
-    parser.add_argument("--minecraft", default="1.20.1")
-    parser.add_argument("--forge", default="47.4.23")
+                        help="Directory for the isolated Minecraft installation")
+    parser.add_argument("--loader-version", help="Defaults to the version this mod is built against")
     parser.add_argument("--java", default=os.environ.get("JAVA_HOME"))
-    parser.add_argument("--installed", action="store_true", help="Reuse the Forge installation in --runtime")
+    parser.add_argument("--installed", action="store_true", help="Reuse the installation in --runtime")
     parser.add_argument("--timeout", type=int, default=240)
+    parser.add_argument("--beside", type=Path, action="append", default=[], help="Another JAR for the mods folder")
     args = parser.parse_args()
+    minecraft, default_version, java_version = LOADERS[args.loader]
+    loader_version = args.loader_version or default_version
     with zipfile.ZipFile(args.jar) as jar:
-        if "META-INF/jarjar/metadata.json" not in jar.namelist():
-            parser.error("--jar must be the full mod artifact")
+        if not any(name.endswith("META-INF/jarjar/metadata.json") for name in jar.namelist()):
+            parser.error("--jar must contain the bundled libraries")
     java = shutil.which("java")
     if args.java:
         java_path = Path(args.java)
         java = str(java_path / "bin" / ("java.exe" if os.name == "nt" else "java")) if java_path.is_dir() else args.java
     if not java:
-        parser.error("Java 17 is required")
+        parser.error(f"Java {java_version} is required")
 
     from minecraft_launcher_lib.command import get_minecraft_command
     from minecraft_launcher_lib.mod_loader import get_mod_loader
 
     runtime = args.runtime.resolve()
     runtime.mkdir(parents=True, exist_ok=True)
-    loader = get_mod_loader("forge")
+    loader = get_mod_loader(args.loader)
     if args.installed:
-        version = loader.get_installed_version(args.minecraft, args.forge)
+        version = loader.get_installed_version(minecraft, loader_version)
     else:
-        version = loader.install(args.minecraft, runtime, loader_version=args.forge, java=java)
+        version = loader.install(minecraft, runtime, loader_version=loader_version, java=java)
     game = Path(tempfile.mkdtemp(prefix="client-", dir=runtime.parent))
     (game / "mods").mkdir()
-    shutil.copyfile(args.jar, game / "mods/gltf_renderer_api.jar")
+    for mod in (args.jar, *args.beside):
+        shutil.copyfile(mod, game / "mods" / mod.name)
     write_pack(game)
     options = {
         "username": "GltfSmoke", "uuid": "00000000-0000-0000-0000-000000000001", "token": "0",
         "gameDirectory": str(game), "executablePath": java,
         "jvmArguments": ["-Xmx2G"], "customResolution": True, "resolutionWidth": "320", "resolutionHeight": "240",
     }
-    print(f"Forge smoke log: {game / 'console.log'}", flush=True)
+    print(f"Log: {game / 'console.log'}", flush=True)
     run_game(get_minecraft_command(version, runtime, options), game, args.timeout)
 
 

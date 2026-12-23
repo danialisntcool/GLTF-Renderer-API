@@ -1,0 +1,83 @@
+plugins {
+    id 'java'
+}
+
+version = mod_version
+group = mod_group_id
+
+repositories {
+    mavenCentral()
+    maven { url = 'https://maven.minecraftforge.net/' }
+    maven { url = 'https://maven.neoforged.net/releases' }
+    maven { url = 'https://libraries.minecraft.net/' }
+}
+
+sourceSets {
+    main {
+        java.srcDirs = ['src/locator/java']
+        resources.srcDirs = ['src/locator/resources']
+    }
+    forge
+    neoforge
+}
+
+java.toolchain.languageVersion = JavaLanguageVersion.of(21)
+
+dependencies {
+    // NeoForge has a newer version with the same methods.
+    compileOnly('cpw.mods:securejarhandler:2.1.10') { transitive = false }
+    forgeImplementation sourceSets.main.output
+    forgeCompileOnly('net.minecraftforge:fmlloader:1.20.1-47.4.23') { transitive = false }
+    forgeCompileOnly('net.minecraftforge:forgespi:7.0.1') { transitive = false }
+    forgeCompileOnly('cpw.mods:securejarhandler:2.1.10') { transitive = false }
+    neoforgeImplementation sourceSets.main.output
+    neoforgeCompileOnly('net.neoforged.fancymodloader:loader:4.0.45') { transitive = false }
+    neoforgeCompileOnly('cpw.mods:securejarhandler:3.0.8') { transitive = false }
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+}
+// Forge 1.20.1 still runs on Java 17.
+tasks.named('compileJava') { options.release = 17 }
+tasks.named('compileForgeJava') { options.release = 17 }
+
+evaluationDependsOn(':forge')
+evaluationDependsOn(':neoforge')
+
+def forgeJar = project(':forge').tasks.named('jarJar')
+def neoforgeJar = project(':neoforge').tasks.named('jar')
+
+tasks.register('universalJar', Jar) {
+    group = 'build'
+    description = 'Builds the release JAR for Forge 1.20.1 and NeoForge 1.21.1.'
+    dependsOn ':forge:reobfJarJar', neoforgeJar
+    archiveFileName = "GLTFRA-ML-V${mod_version}R.jar"
+    destinationDirectory = rootProject.layout.buildDirectory.dir('release')
+    from sourceSets.main.output, sourceSets.forge.output, sourceSets.neoforge.output
+    from(rootProject.files('LICENSE.txt', 'THIRD_PARTY_NOTICES.txt')) {
+        into 'META-INF'
+    }
+    from(rootProject.file('third_party_licenses')) {
+        into 'META-INF/third_party_licenses'
+    }
+    // Launchers read the mod's name and version from the outer file.
+    from({ zipTree(forgeJar.flatMap { it.archiveFile }) }) {
+        include 'META-INF/mods.toml', "${mod_id}.png"
+    }
+    from({ zipTree(neoforgeJar.flatMap { it.archiveFile }) }) {
+        include 'META-INF/neoforge.mods.toml'
+    }
+    into('META-INF/gltfra/gltf_renderer_api-forge-1.20.1') {
+        from({ zipTree(forgeJar.flatMap { it.archiveFile }) })
+    }
+    into('META-INF/gltfra/gltf_renderer_api-neoforge-1.21.1') {
+        from({ zipTree(neoforgeJar.flatMap { it.archiveFile }) })
+    }
+    manifest.attributes(['Automatic-Module-Name': 'gltfra.universal', 'Implementation-Title': mod_name,
+                         'Implementation-Version': mod_version, 'Implementation-Vendor': copyright_holder])
+}
+
+tasks.named('assemble') {
+    dependsOn 'universalJar'
+}

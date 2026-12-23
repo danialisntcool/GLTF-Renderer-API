@@ -1,0 +1,124 @@
+name: Build and test
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  LIBGL_ALWAYS_SOFTWARE: '1'
+  ALSOFT_DRIVERS: 'null'
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: |
+            21
+            17
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+      - name: Build both loaders and run unit tests
+        run: ./gradlew --no-daemon build -Porg.gradle.java.installations.fromEnv=JAVA_HOME_17_X64,JAVA_HOME_21_X64
+      - name: Install software OpenGL
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb xauth libgl1-mesa-dri libglx-mesa0
+      - name: Test OpenGL 3.2 and 4.3 on both loaders
+        run: |
+          for compute in false true; do
+            xvfb-run -a ./gradlew --no-daemon :forge:gltfShaderCompileSmoke :neoforge:gltfShaderCompileSmoke \
+              -Pgltf_compute="$compute" -Porg.gradle.java.installations.fromEnv=JAVA_HOME_17_X64,JAVA_HOME_21_X64
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: runtime
+          path: build/release/GLTFRA-ML-*.jar
+          if-no-files-found: error
+          retention-days: 3
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: test-reports
+          path: |
+            **/build/reports/tests/
+            **/hs_err_pid*.log
+
+  packaged:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - loader: forge
+            java: '17'
+            installer: https://maven.minecraftforge.net/net/minecraftforge/forge/1.20.1-47.4.23/forge-1.20.1-47.4.23-installer.jar
+            checksum: 75cfcb11f60cc641dc83757c1357c08c9bdba255ec529feb115c5e89a59cf75a
+          - loader: neoforge
+            java: '21'
+            installer: https://maven.neoforged.net/releases/net/neoforged/neoforge/21.1.268/neoforge-21.1.268-installer.jar
+            checksum: 6e9da1f350ab34b303ebdec2d446389bd176632d84b61f7ba52eb5a80086c8ff
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: ${{ matrix.java }}
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: runtime
+          path: build/release
+      - name: Install client dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb xauth libgl1-mesa-dri libglx-mesa0
+          python -m pip install 'minecraft-launcher-lib==8.0'
+      - name: Load the test pack in the client
+        run: >-
+          xvfb-run -a python -u scripts/packaged-smoke.py
+          --loader ${{ matrix.loader }} --jar build/release/GLTFRA-ML-*.jar
+      - name: Verify dedicated server discovery up to the EULA prompt
+        if: success() || failure()
+        env:
+          INSTALLER: ${{ matrix.installer }}
+          SHA256: ${{ matrix.checksum }}
+          LOADER: ${{ matrix.loader }}
+        run: |
+          mkdir -p build/server-smoke/mods
+          cp build/release/GLTFRA-ML-*.jar build/server-smoke/mods/
+          cd build/server-smoke
+          curl --fail --location --retry 3 "$INSTALLER" -o installer.jar
+          echo "$SHA256  installer.jar" | sha256sum --check -
+          java -jar installer.jar --installServer > install.log 2>&1
+          test ! -e eula.txt
+          timeout 180 bash run.sh nogui </dev/null > console.log 2>&1
+          grep -F "agree to the EULA" console.log
+          grep -F "Found valid mod file gltf_renderer_api-$LOADER-" logs/debug.log
+          grep -Fx 'eula=false' eula.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: game-logs-${{ matrix.loader }}
+          path: |
+            build/packaged-smoke/client-*/console.log
+            build/packaged-smoke/client-*/logs/
+            build/packaged-smoke/client-*/hs_err_pid*.log
+            build/server-smoke/*.log
+            build/server-smoke/logs/
