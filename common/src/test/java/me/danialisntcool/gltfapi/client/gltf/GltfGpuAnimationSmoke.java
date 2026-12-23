@@ -56,9 +56,11 @@ final class GltfGpuAnimationSmoke {
     }
 
     static void verify(int program, int vao, MemoryStack stack) throws Exception {
+        checkGl("static instancing");
         TestPlatform.noMods();
         try (var model = rig()) {
             model.upload();
+            checkGl("animated mesh and morph texture upload");
             var primitive = model.primitives().get(0);
             var headers = new it.unimi.dsi.fastutil.floats.FloatArrayList();
             var palettes = new it.unimi.dsi.fastutil.floats.FloatArrayList();
@@ -83,7 +85,9 @@ final class GltfGpuAnimationSmoke {
             GL13.glActiveTexture(GL13.GL_TEXTURE9);
             GL11.glBindTexture(GL11.GL_TEXTURE_2D, primitive.morphTexture());
             GL13.glActiveTexture(GL13.GL_TEXTURE8);
+            checkGl("animated attribute and sampler setup");
             int palette = GltfInstanceBuffer.upload(headers.elements(), 0, headers.size(), palettes.elements(), palettes.size());
+            checkGl("instance palette upload");
             GL11.glBindTexture(GL31.GL_TEXTURE_BUFFER, palette);
             GL11.glClear(GL11.GL_COLOR_BUFFER_BIT);
             GL31.glDrawElementsInstanced(GL11.GL_TRIANGLES, 3, GL11.GL_UNSIGNED_INT, 0, 2);
@@ -94,7 +98,7 @@ final class GltfGpuAnimationSmoke {
                 float expected = x == 16 ? 0.2f : x == 48 ? 0.8f : 0;
                 check(Math.abs(pixel.get(0) - expected) < 0.001f, "Wrong animated pixel " + x + " = " + pixel.get(0));
             }
-            check(GL11.glGetError() == 0, "Animated instancing GL error");
+            checkGl("animated instancing");
             System.out.println("Two independent animated instances passed at 256 joints and 32 morph targets");
             if (GL.getCapabilities().OpenGL43) {
                 check(GltfGpuDeformer.initialize(), "Compute shader initialization failed");
@@ -185,12 +189,20 @@ final class GltfGpuAnimationSmoke {
                     check(data.getShort(offset + 48) == 0x1234, "Tangent write corrupted the mid-UV");
                 }
             }
-            check(GL11.glGetError() == 0, "Compute GL error");
+            checkGl("compute deformation");
         } finally {
             GL30.glBindBufferBase(target, 1, 0);
             GL15.glBindBuffer(target, 0);
             GL15.glDeleteBuffers(sentinel);
             GL15.glDeleteBuffers(buffer);
+        }
+    }
+
+    private static void checkGl(String stage) {
+        int error = GL11.glGetError();
+        if (error != GL11.GL_NO_ERROR) {
+            throw new IllegalStateException("OpenGL error 0x" + Integer.toHexString(error) + " after " + stage
+                    + " on " + GL11.glGetString(GL11.GL_RENDERER) + " (" + GL11.glGetString(GL11.GL_VERSION) + ")");
         }
     }
 

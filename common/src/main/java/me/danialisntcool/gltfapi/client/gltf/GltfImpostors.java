@@ -229,6 +229,10 @@ final class GltfImpostors {
         boolean scissor = GL11.glIsEnabled(GL11.GL_SCISSOR_TEST);
         Matrix4f projection = new Matrix4f(RenderSystem.getProjectionMatrix());
         var sorting = RenderSystem.getVertexSorting();
+        var shader = GltfShaders.modelShader();
+        RenderSystem.setupShaderLights(shader);
+        Vector3f light0 = new Vector3f(0, shader.LIGHT0_DIRECTION.getFloatBuffer());
+        Vector3f light1 = new Vector3f(0, shader.LIGHT1_DIRECTION.getFloatBuffer());
         Matrix3f inverseView = Platform.replaceInverseView(new Matrix3f());
         float fogStart = RenderSystem.getShaderFogStart(), fogEnd = RenderSystem.getShaderFogEnd();
         float[] color = RenderSystem.getShaderColor().clone();
@@ -264,6 +268,7 @@ final class GltfImpostors {
         } finally {
             RenderSystem.setProjectionMatrix(projection, sorting);
             Platform.restoreInverseView(inverseView);
+            RenderSystem.setShaderLights(light0, light1);
             RenderSystem.setShaderFogStart(fogStart);
             RenderSystem.setShaderFogEnd(fogEnd);
             RenderSystem.setShaderColor(color[0], color[1], color[2], color[3]);

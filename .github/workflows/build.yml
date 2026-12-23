@@ -35,6 +35,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y xvfb xauth libgl1-mesa-dri libglx-mesa0
       - name: Test OpenGL 3.2 and 4.3 on both loaders
+        env:
+          MESA_DEBUG: '1'
         run: |
           for compute in false true; do
             xvfb-run -a ./gradlew --no-daemon :forge:gltfShaderCompileSmoke :neoforge:gltfShaderCompileSmoke \

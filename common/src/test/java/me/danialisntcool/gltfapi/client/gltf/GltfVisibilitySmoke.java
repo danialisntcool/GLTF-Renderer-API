@@ -7,10 +7,12 @@ import me.danialisntcool.gltfapi.api.client.GltfApi;
 import me.danialisntcool.gltfapi.api.client.GltfRenderMode;
 import me.danialisntcool.gltfapi.api.client.GltfRenderOptions;
 import me.danialisntcool.gltfapi.client.GltfClientConfig;
+import me.danialisntcool.gltfapi.client.render.GltfShaders;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Matrix3f;
 import org.joml.Matrix4f;
+import org.joml.Vector3f;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL15;
 import org.lwjgl.opengl.GL21;
@@ -245,6 +247,10 @@ public final class GltfVisibilitySmoke {
         Matrix4f view = view(0.3F, 0.2F);
         Platform.replaceInverseView(new Matrix3f(view).invert());
         Platform.levelLights(view, false);
+        var shader = GltfShaders.modelShader();
+        RenderSystem.setupShaderLights(shader);
+        var light0 = new Vector3f(0, shader.LIGHT0_DIRECTION.getFloatBuffer());
+        var light1 = new Vector3f(0, shader.LIGHT1_DIRECTION.getFloatBuffer());
         Vec3 camera = new Vec3(4000, 70, -300);
         try {
             NativeImage[] images = new NativeImage[3];
@@ -260,6 +266,10 @@ public final class GltfVisibilitySmoke {
                     check(GltfRenderMetrics.visibilitySnapshot().minus(before).impostors() == 0, "An impostor was used before it was built");
                     check(difference(images[0], images[1]) == 0, "Missing impostors did not fall back to geometry");
                     for (int frame = 0; frame < 40; frame++) GltfWorldQueue.beginFrame();
+                    RenderSystem.setupShaderLights(shader);
+                    check(light0.equals(new Vector3f(0, shader.LIGHT0_DIRECTION.getFloatBuffer()))
+                            && light1.equals(new Vector3f(0, shader.LIGHT1_DIRECTION.getFloatBuffer())),
+                            "Building impostors changed the world's light directions");
                 }
             }
             long used = GltfRenderMetrics.visibilitySnapshot().minus(before).impostors();
