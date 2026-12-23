@@ -21,6 +21,7 @@ final class GltfFixture {
     private final List<String> views = new ArrayList<>();
     private final List<String> accessors = new ArrayList<>();
     private final List<String> primitives = new ArrayList<>();
+    private final List<String> meshes = new ArrayList<>();
     private final List<String> materials = new ArrayList<>();
     private final List<String> images = new ArrayList<>();
     private final List<String> nodes = new ArrayList<>();
@@ -55,6 +56,19 @@ final class GltfFixture {
     GltfFixture primitive(String attributes, int indices, int material, String suffix) {
         primitives.add("{\"attributes\":{%s},\"indices\":%d,\"material\":%d%s}".formatted(attributes, indices, material, suffix));
         return this;
+    }
+
+    GltfFixture variant(String suffix) {
+        String last = primitives.remove(primitives.size() - 1);
+        primitives.add(last.substring(0, last.length() - 1) + suffix + "}");
+        return this;
+    }
+
+    // Ends the current mesh and returns its index.
+    int mesh() {
+        meshes.add("{\"primitives\":[" + String.join(",", primitives) + "]}");
+        primitives.clear();
+        return meshes.size() - 1;
     }
 
     GltfFixture node(String json) {
@@ -142,6 +156,7 @@ final class GltfFixture {
 
     String json() {
         if (nodes.isEmpty()) nodes.add("{\"mesh\":0}");
+        if (!primitives.isEmpty()) mesh();
         String body = String.join(",", materials);
         Set<String> used = new TreeSet<>(required);
         var matcher = Pattern.compile("(?:KHR|EXT)_[a-z_]+").matcher(body + extra + nodes);
@@ -154,8 +169,8 @@ final class GltfFixture {
                 + ",\"buffers\":[{\"byteLength\":" + bytes.size() + ",\"uri\":\"data:application/octet-stream;base64,"
                 + Base64.getEncoder().encodeToString(bytes.toByteArray()) + "\"}],\"bufferViews\":[" + String.join(",", views)
                 + "],\"accessors\":[" + String.join(",", accessors) + "],\"images\":[" + String.join(",", images)
-                + "],\"textures\":[" + textures + "],\"materials\":[" + body + "],\"meshes\":[{\"primitives\":["
-                + String.join(",", primitives) + "]}],\"nodes\":[" + String.join(",", nodes) + "]"
+                + "],\"textures\":[" + textures + "],\"materials\":[" + body + "],\"meshes\":["
+                + String.join(",", meshes) + "],\"nodes\":[" + String.join(",", nodes) + "]"
                 + (extra.indexOf("\"scenes\"") >= 0 ? "" : ",\"scenes\":[{\"nodes\":[" + roots + "]}]") + extra + "}";
     }
 

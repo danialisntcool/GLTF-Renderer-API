@@ -4,7 +4,6 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
 
-/** Immutable per-instance edits. Indexed entries take precedence over named entries. */
 public record GltfNodeOverrides(Map<String, Edit> named, Map<Integer, Edit> indexed) {
     public static final GltfNodeOverrides NONE = new GltfNodeOverrides(Map.of(), Map.of());
 
@@ -22,12 +21,10 @@ public record GltfNodeOverrides(Map<String, Edit> named, Map<Integer, Edit> inde
             }
         }
 
-        /** Adds a parent-space offset to the current animated translation. */
         public Edit translate(float x, float y, float z) {
             return new Edit(x, y, z, sx, sy, sz, visibility);
         }
 
-        /** Multiplies the animated local scale, including the transform inherited by children. */
         public Edit scale(float x, float y, float z) {
             return new Edit(this.x, this.y, this.z, x, y, z, visibility);
         }

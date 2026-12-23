@@ -31,7 +31,6 @@ final class RowList extends ScrollableWidget {
     private int cursor = -1;
     private boolean draggingBar;
 
-    // Moving through a browser list opens each entry. Lists with switches wait for Enter.
     RowList(int x, int y, int width, int height, Component title, Component empty, boolean chooseOnMove) {
         super(x, y, width, height, title);
         this.empty = empty;

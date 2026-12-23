@@ -107,7 +107,6 @@ final class GltfImpostors {
         Look look = eligible ? new Look(model, options.scene(), options.appearance(), options.nodes()) : null;
         lastSubject = look == null ? null : SUBJECTS.get(look);
         if (look != null && lastSubject == null) {
-            // Pictures already queued for this frame need their tiles, so a full table is emptied between frames.
             if (SUBJECTS.size() >= MAX_SUBJECTS) full = true;
             else SUBJECTS.put(look, lastSubject = new Subject(model, options));
         }
@@ -194,7 +193,6 @@ final class GltfImpostors {
         return new Vector3f(x, y, z).normalize();
     }
 
-    // Rows are right, up and toward the viewer.
     static Matrix3f basis(Vector3f towardViewer) {
         Vector3f reference = Math.abs(towardViewer.y) > 0.99F ? new Vector3f(0, 0, -1) : new Vector3f(0, 1, 0);
         Vector3f right = reference.cross(towardViewer, new Vector3f()).normalize();
@@ -202,7 +200,6 @@ final class GltfImpostors {
         return new Matrix3f(right.x, up.x, towardViewer.x, right.y, up.y, towardViewer.y, right.z, up.z, towardViewer.z);
     }
 
-    // Runs before level rendering, so shader-pack state cannot affect the pictures.
     static void beginFrame() {
         INSTANCES.clear();
         var level = Minecraft.getInstance().level;
@@ -290,7 +287,6 @@ final class GltfImpostors {
         Vector3f min = bounds.minimum(), max = bounds.maximum();
         float radius = Math.max(1e-6F, min.distance(max) * 0.5F);
         Matrix3f basis = basis(direction(wanted.view % VIEWS));
-        // A long lens keeps the world shading path, which treats orthographic projections as a GUI.
         RenderSystem.setProjectionMatrix(new Matrix4f().perspective(2 * (float) Math.atan(MARGIN / CAMERA_DISTANCE), 1,
                 CAMERA_DISTANCE - 1.2F, CAMERA_DISTANCE + 1.2F), com.mojang.blaze3d.vertex.VertexSorting.DISTANCE_TO_ORIGIN);
         Platform.replaceInverseView(new Matrix3f(basis).transpose());
@@ -314,7 +310,6 @@ final class GltfImpostors {
             if (OWNERS[tile] == null) return tile;
             if (USED[tile] < USED[oldest]) oldest = tile;
         }
-        // Replacing a picture that is still on screen would only cause endless rebuilding.
         if (GltfFrame.index() - USED[oldest] < 30) return -1;
         OWNERS[oldest].tiles.remove(OWNED[oldest]);
         OWNERS[oldest] = null;
@@ -350,8 +345,11 @@ final class GltfImpostors {
         }
     }
 
+    static boolean waiting() {
+        return !INSTANCES.isEmpty();
+    }
+
     static void flush(Matrix4f view) {
-        if (INSTANCES.isEmpty()) return;
         try (GltfNativeState ignored = new GltfNativeState()) {
             Minecraft.getInstance().gameRenderer.lightTexture().turnOnLightLayer();
             var shader = GltfShaders.impostorShader();

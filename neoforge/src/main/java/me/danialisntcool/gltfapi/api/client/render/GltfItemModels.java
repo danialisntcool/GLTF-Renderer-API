@@ -19,7 +19,6 @@ public final class GltfItemModels {
     private GltfItemModels() {
     }
 
-    // The model JSON is a path below models/, such as yourmod:item/robot_gltf.
     public static void register(ResourceLocation item, ResourceLocation modelJson) {
         Objects.requireNonNull(item);
         Objects.requireNonNull(modelJson);
@@ -43,7 +42,6 @@ public final class GltfItemModels {
         apply(event.getModels());
     }
 
-    // Client setup runs beside the first bake, so an entry can appear too late for this one.
     static void apply(Map<ModelResourceLocation, BakedModel> models) {
         baked = true;
         REPLACEMENTS.forEach((item, replacement) -> {

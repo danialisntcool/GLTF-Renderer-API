@@ -61,7 +61,6 @@ public final class GltfRenderer {
         draw(model, poseStack, buffers, packedLight, packedOverlay, options, mode);
     }
 
-    // False when the model is outside the view.
     public static boolean draw(GltfModel model, PoseStack poseStack, MultiBufferSource buffers,
                                int packedLight, int packedOverlay, GltfRenderOptions options, GltfRenderMode mode) {
         RenderSystem.assertOnRenderThread();
@@ -70,7 +69,6 @@ public final class GltfRenderer {
                 : renderDirect(model, poseStack, buffers, packedLight, packedOverlay, options);
     }
 
-    // Uses this mod's shaders even while a shader pack is active.
     static boolean renderDirect(GltfModel model, PoseStack poseStack, MultiBufferSource buffers,
                                 int packedLight, int packedOverlay, GltfRenderOptions options) {
         if (model.requiresCpuDeformation()) {
@@ -105,7 +103,7 @@ public final class GltfRenderer {
         Pass pass = GltfShaderPackCompat.isRenderingShadowPass() ? Pass.SHADOW
                 : usesBufferedPbr(mode) ? Pass.BUFFERED_PBR : Pass.COMPATIBLE;
         if (!drawsUndithered(options)) return true;
-        if (Platform.BATCHES_WITH_SHADER_PACKS && pass == Pass.SHADOW && GltfClientConfig.SHADER_GEOMETRY_CACHE.get()
+        if (pass == Pass.SHADOW && GltfClientConfig.SHADER_GEOMETRY_CACHE.get()
                 && GltfMaterialRenderers.find(model.location()) == null && GltfShaderPackCompat.isWorldSource(buffers)) {
             var state = GltfShaderPackCompat.worldState(buffers);
             if (state != null) {
@@ -122,7 +120,6 @@ public final class GltfRenderer {
         return renderPass(model, poseStack, buffers, packedLight, packedOverlay, options, pass);
     }
 
-    // Entity shaders cannot dither, so they draw only the dominant half of a transition.
     static boolean drawsUndithered(GltfRenderOptions options) {
         float dissolve = options.dissolve();
         return dissolve == 0 || (dissolve > 0 ? dissolve >= 0.5F : dissolve > -0.5F);
@@ -156,10 +153,10 @@ public final class GltfRenderer {
         Matrix4f transform = new Matrix4f();
         var streaming = pass == Pass.SHADOW ? null : GltfModelManager.getInstance().streaming();
         boolean gui = streaming != null && drawsGui();
-        for (GltfPrimitive primitive : model.primitives(options)) {
-            if (!state.visibleNodes().get(primitive.nodeIndex())) continue;
+        for (GltfPrimitive primitive : pass == Pass.NATIVE && !custom ? model.parts(options, state) : model.primitives(options)) {
+            if (!model.visible(primitive, state)) continue;
             if (streaming != null) streaming.request(model, state, primitive, view, gui);
-            Matrix4f node = state.transforms()[primitive.nodeIndex()];
+            Matrix4f node = GltfModel.place(primitive, state);
             boolean transmit = defers && GltfTransmission.deferrable(model, primitive);
             boolean blend = primitive.material().blends(defers);
             for (Matrix4f instance : primitive.instances()) {
@@ -208,7 +205,6 @@ public final class GltfRenderer {
                     pass == Pass.SHADOW, pass == Pass.BUFFERED_PBR);
         } else if (!renderCustom(model, state, primitive, transform, poseStack, buffers, light, overlay)) {
             if (GltfMaterialRenderers.find(model.location()) != null) {
-                // The callback may have drawn with vanilla types, which take the light map away.
                 GltfNativeState.useWorldLight();
                 GltfModelShader.forgetTextures();
             }
@@ -230,7 +226,6 @@ public final class GltfRenderer {
             return true;
         }
         GltfRenderMode mode = requested == GltfRenderMode.AUTO ? GltfClientConfig.RENDER_MODE.get() : requested;
-        // Embeddium replaces terrain rendering only. Entities and items keep the vanilla GL state this path expects.
         return mode.usesBuffered(false, false);
     }
 
@@ -324,7 +319,7 @@ public final class GltfRenderer {
         shader.getUniform("HasInstances").set(0);
         shader.getUniform("LightUV").set(packedLight & 65535, packedLight >>> 16 & 65535);
         shader.getUniform("OverlayUV").set(packedOverlay & 65535, packedOverlay >>> 16 & 65535);
-        shader.getUniform("HasSkin").set(primitive.skinIndex() >= 0 ? 1 : 0);
+        shader.getUniform("HasSkin").set(primitive.skinMode());
         shader.getUniform("MorphCount").set(primitive.morphTargetCount());
         shader.getUniform("MorphStride").set(primitive.morphStride());
         shader.getUniform("PoseBase").set(0);
@@ -409,9 +404,9 @@ public final class GltfRenderer {
         }
         GltfMaterial material = primitive.material();
         boolean blended = material.blends(pbr && GltfTransmission.usesScene());
-        RenderType renderType = pbr ? GltfBufferedPbrTypes.get(primitive) : compatibleRenderType(material, shadowPass);
+        RenderType renderType = pbr ? GltfBufferedPbrTypes.get(primitive) : primitive.compatibleType(shadowPass);
         if (!pbr && (shadowPass || GltfShaderPackCompat.isShaderPackInUse())
-                && Platform.BATCHES_WITH_SHADER_PACKS && GltfClientConfig.SHADER_GEOMETRY_CACHE.get() && !blended
+                && GltfClientConfig.SHADER_GEOMETRY_CACHE.get() && !blended
                 && GltfShaderGeometryCache.canCache(primitive)
                 && buffers.getClass() == MultiBufferSource.BufferSource.class
                 && buffers instanceof MultiBufferSource.BufferSource source) {
@@ -459,6 +454,9 @@ public final class GltfRenderer {
             GltfRenderMetrics.stream(orderedIndices.length, orderedIndices.length);
             float[] uvs = primitive.compatibleUvs();
             boolean baked = GltfShaderMaterialTextures.bakesTint(material);
+            float red = baked ? 1 : material.compatibleRed(), green = baked ? 1 : material.compatibleGreen();
+            float blue = baked ? 1 : material.compatibleBlue(), alpha = material.compatibleAlpha();
+            float[] colors = primitive.colors();
             Vector3f normal = new Vector3f();
             for (int index : orderedIndices) {
                 int vectorOffset = index * 3;
@@ -471,10 +469,8 @@ public final class GltfRenderer {
                 int colorOffset = index * 4;
                 Vertices.entity(consumer, pose, geometry.positions()[vectorOffset], geometry.positions()[vectorOffset + 1],
                         geometry.positions()[vectorOffset + 2],
-                        GltfMaterial.srgb(primitive.colors()[colorOffset] * (baked ? 1 : material.compatibleRed())),
-                        GltfMaterial.srgb(primitive.colors()[colorOffset + 1] * (baked ? 1 : material.compatibleGreen())),
-                        GltfMaterial.srgb(primitive.colors()[colorOffset + 2] * (baked ? 1 : material.compatibleBlue())),
-                        primitive.colors()[colorOffset + 3] * material.compatibleAlpha(), u, v, packedOverlay,
+                        GltfMaterial.srgb(colors[colorOffset] * red), GltfMaterial.srgb(colors[colorOffset + 1] * green),
+                        GltfMaterial.srgb(colors[colorOffset + 2] * blue), colors[colorOffset + 3] * alpha, u, v, packedOverlay,
                         material.unlit() ? 15728880 : packedLight, normal.x, normal.y, normal.z);
             }
         } finally {
@@ -530,6 +526,9 @@ public final class GltfRenderer {
         }
         if (tangents != null && skinMatrixValues != null) skinTangents(primitive, skinMatrixValues, tangents);
         if (skinMatrixValues != null) {
+            Matrix4f joint = new Matrix4f();
+            Matrix3f turned = new Matrix3f();
+            Vector3f bent = new Vector3f();
             for (int index = 0; index < positions.length / 3; index++) {
                 int vectorOffset = index * 3;
                 int jointOffset = index * 4;
@@ -553,6 +552,13 @@ public final class GltfRenderer {
                 positions[vectorOffset] = sx;
                 positions[vectorOffset + 1] = sy;
                 positions[vectorOffset + 2] = sz;
+                if (primitive.singleJoint()) {
+                    int matrix = (int) primitive.joints()[jointOffset] * 16;
+                    joint.set(skinMatrixValues, matrix).normal(turned).transform(nx, ny, nz, bent);
+                    snx = bent.x;
+                    sny = bent.y;
+                    snz = bent.z;
+                }
                 float squaredLength = snx * snx + sny * sny + snz * snz;
                 if (squaredLength > 0.0F) {
                     float inverseLength = (float) (1.0 / Math.sqrt(squaredLength));
@@ -621,10 +627,9 @@ public final class GltfRenderer {
             float[] positions = deformedGeometry(model, state, primitive).positions();
             float[] uv = primitive.compatibleUvs();
             for (Matrix4f instance : primitive.instances()) {
-                root.mul(state.transforms()[primitive.nodeIndex()], transform).mul(instance);
+                root.mul(GltfModel.place(primitive, state), transform).mul(instance);
                 int[] indices = primitive.indices();
                 for (int triangle = 0; triangle < indices.length; triangle += 3) {
-                    // Vanilla's outline pipeline consumes quads.
                     for (int corner = 0; corner < 4; corner++) {
                         int i = indices[triangle + Math.min(corner, 2)];
                         Vertices.textured(sink, transform, positions[i * 3], positions[i * 3 + 1], positions[i * 3 + 2], uv[i * 2], uv[i * 2 + 1]);
@@ -634,7 +639,6 @@ public final class GltfRenderer {
         }
     }
 
-    // The model must already be drawn, because the glint only touches its visible surface.
     public static void renderGlint(ResourceLocation id, PoseStack stack, GltfRenderOptions options, MultiBufferSource buffers) {
         RenderSystem.assertOnRenderThread();
         GltfModel model = GltfModelManager.getInstance().findModel(id);
@@ -647,7 +651,7 @@ public final class GltfRenderer {
             if (!state.visibleNodes().get(primitive.nodeIndex())) continue;
             float[] positions = deformedGeometry(model, state, primitive).positions(), uv = primitive.compatibleUvs();
             for (Matrix4f instance : primitive.instances()) {
-                Matrix4f node = state.transforms()[primitive.nodeIndex()];
+                Matrix4f node = GltfModel.place(primitive, state);
                 root.mul(node, transform).mul(instance);
                 for (int index : primitive.windingIndices(primitive.indices(), model.mirrored(primitive, state, new Matrix4f(node).mul(instance)))) {
                     Vertices.textured(sink, transform, positions[index * 3], positions[index * 3 + 1], positions[index * 3 + 2], uv[index * 2], uv[index * 2 + 1]);
@@ -724,7 +728,6 @@ public final class GltfRenderer {
         MATERIAL_STATES.clear();
         GltfShaders.invalidateMaterials();
         GltfImpostors.invalidate(id);
-        // A finished icon stays sharp after its texture is released.
         if (sharper) GltfGuiIconCache.invalidate(id);
         GltfShaderMaterialTextures.invalidate(id);
     }
@@ -732,6 +735,7 @@ public final class GltfRenderer {
     static void clearStateCaches() {
         GltfGuiIconCache.clear();
         GltfWorldQueue.reset();
+        GltfShadowQueue.clear();
         GltfBlendQueue.cancelWorld();
         GltfTransmission.clear();
         GltfTranslucentTerrain.clear();
@@ -740,7 +744,7 @@ public final class GltfRenderer {
         GltfShaders.invalidateMaterials();
         GltfDebugDraw.clear();
         GltfGpuTiming.release();
-        GltfNativeBatch.clearPool();
+        GltfInstances.clearPool();
         MATERIAL_STATES.clear();
         GltfBufferedPbrTypes.clear();
         GltfRenderTypes.clear();

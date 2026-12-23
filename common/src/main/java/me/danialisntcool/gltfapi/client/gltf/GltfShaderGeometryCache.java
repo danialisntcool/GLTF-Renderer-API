@@ -32,8 +32,11 @@ final class GltfShaderGeometryCache {
     }
 
     static boolean canCache(GltfPrimitive primitive) {
-        return (!primitive.deforms() || GltfGpuDeformer.eligible(primitive))
-                && (long) primitive.indices().length * (DefaultVertexFormat.NEW_ENTITY.getVertexSize() + 36)
+        return (!primitive.deforms() || GltfGpuDeformer.eligible(primitive)) && fits(primitive);
+    }
+
+    static boolean fits(GltfPrimitive primitive) {
+        return (long) primitive.indices().length * (DefaultVertexFormat.NEW_ENTITY.getVertexSize() + 36)
                 <= Math.min(ModMetadata.STAGING_BYTES, BUDGET);
     }
 
@@ -41,6 +44,7 @@ final class GltfShaderGeometryCache {
         final GltfGpuBuffer buffer;
         Object pose;
         GltfPrimitive posed;
+        boolean jointed;
         long frame;
 
         Entry(GltfGpuBuffer buffer) {
@@ -71,7 +75,6 @@ final class GltfShaderGeometryCache {
         submit(acquire(primitive, geometry, shader), pose, primitive.material().unlit() ? 15728880 : light, overlay, shader);
     }
 
-    // Each pose keeps its own buffer while the budget lasts, so the shadow pass and the main pass share one dispatch.
     private static Entry posed(GltfModel model, GltfRenderState state, GltfPrimitive primitive, ShaderInstance shader) {
         Key key = new Key(primitive.shaderVertexOwner(), null, null, shader);
         List<Entry> entries = POSED.computeIfAbsent(key, ignored -> new ArrayList<>());
@@ -117,6 +120,33 @@ final class GltfShaderGeometryCache {
         }
         entry.frame = GltfFrame.index();
         return entry;
+    }
+
+    static GltfGpuBuffer shared(GltfPrimitive primitive, ShaderInstance shader) {
+        Entry entry = acquire(primitive, primitive.baseGeometry(), shader);
+        if (primitive.deforms() && !entry.jointed) {
+            bytes -= entry.buffer.storageBytes();
+            attachJoints(primitive, entry.buffer);
+            bytes += entry.buffer.storageBytes();
+            entry.jointed = true;
+        }
+        return entry.buffer;
+    }
+
+    private static void attachJoints(GltfPrimitive primitive, GltfGpuBuffer buffer) {
+        int[] indices = primitive.indices();
+        float[] joints = primitive.joints(), weights = primitive.weights();
+        var data = org.lwjgl.system.MemoryUtil.memAlloc(indices.length * GltfGpuBuffer.JOINT_BYTES);
+        try {
+            for (int index : indices) {
+                for (int joint = 0; joint < 4; joint++) data.put((byte) (joints == null ? 0 : joints[index * 4 + joint]));
+                for (int joint = 0; joint < 4; joint++) data.putShort((short) Math.round(weights == null ? 0 : weights[index * 4 + joint] * 65535));
+                data.putInt(index);
+            }
+            buffer.attachPackJoints(data.flip());
+        } finally {
+            org.lwjgl.system.MemoryUtil.memFree(data);
+        }
     }
 
     private static void submit(Entry entry, Matrix4f pose, int light, int overlay, ShaderInstance shader) {
@@ -198,6 +228,7 @@ final class GltfShaderGeometryCache {
 
     static void clear() {
         GltfGpuDeformer.clear();
+        GltfPackProgram.clear();
         for (Entry entry : CACHE.values()) entry.buffer.close();
         for (List<Entry> entries : POSED.values()) for (Entry entry : entries) entry.buffer.close();
         CACHE.clear();

@@ -6,7 +6,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 
-/** Keep one controller per animated instance. Advance it on the client tick, independently of render passes. */
+// Advance it on the client tick, not while drawing.
 public final class GltfAnimationController {
     public enum Playback { LOOP, ONCE, PING_PONG }
 
@@ -23,7 +23,6 @@ public final class GltfAnimationController {
     }
 
     public static GltfAnimationController following(GltfModelHandle model) {
-        // The clips are read on first use, so common code can create the controller on a server.
         var controller = new GltfAnimationController(Map.of());
         controller.source = model;
         return controller;
@@ -40,13 +39,12 @@ public final class GltfAnimationController {
         invalidate();
     }
 
-    /** Layers override earlier layers in the order they were first requested. */
     public GltfAnimationLayer layer(String name) {
         Objects.requireNonNull(name);
         refresh();
         GltfAnimationLayer layer = layers.get(name);
         if (layer == null) {
-            layer = new GltfAnimationLayer(clips, this::invalidate);
+            layer = new GltfAnimationLayer(clips, source != null, this::invalidate);
             layers.put(name, layer);
         }
         return layer;
@@ -56,7 +54,6 @@ public final class GltfAnimationController {
         cached = null;
     }
 
-    /** Evaluates state guards once, advances all layers and then dispatches callbacks in layer order. */
     public void advance(double seconds) {
         checkSeconds(seconds);
         refresh();
@@ -75,7 +72,6 @@ public final class GltfAnimationController {
         return pose(0);
     }
 
-    /** Projects the current clips and fades ahead for partial ticks without running guards or events. */
     public GltfAnimationPose pose(double aheadSeconds) {
         checkSeconds(aheadSeconds);
         refresh();

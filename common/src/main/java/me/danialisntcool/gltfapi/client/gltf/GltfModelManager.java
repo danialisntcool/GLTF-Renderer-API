@@ -124,7 +124,6 @@ public final class GltfModelManager implements PreparableReloadListener {
                                                     Executor workers, Executor renderThread) {
         var result = new CompletableFuture<GltfReloadResult>();
         renderThread.execute(() -> {
-            // A request that has not started yet will read the newest files anyway.
             ModelReload waiting = waitingModels.computeIfAbsent(location,
                     ignored -> new ModelReload(resources, workers, renderThread, new CompletableFuture<>()));
             waiting.result().thenAccept(result::complete);
@@ -148,7 +147,6 @@ public final class GltfModelManager implements PreparableReloadListener {
         return location.equals(reloadingModel) || waitingModels.containsKey(location);
     }
 
-    // Changes whenever the set of loaded models changes.
     public int version() {
         return version;
     }
@@ -380,7 +378,6 @@ public final class GltfModelManager implements PreparableReloadListener {
         GltfReloadResult finishModel(GltfModel model) {
             GltfModel previous = current.models().get(model.location());
             boolean ready = models.containsKey(model.location());
-            // An image that is still being saved must not replace a good one.
             if (ready && previous != null && model.lostImages().size() > previous.lostImages().size()) {
                 failures.put(model.location(), model.lostImages().get(model.lostImages().size() - 1));
                 ready = false;
@@ -400,7 +397,6 @@ public final class GltfModelManager implements PreparableReloadListener {
         }
 
         CompletableFuture<Void> run() {
-            // Each lane consumes one decoded image before scheduling its next decode.
             var lanes = new ArrayList<CompletableFuture<Void>>(PARALLEL_TEXTURE_DECODES);
             for (int index = 0; index < PARALLEL_TEXTURE_DECODES; index++) {
                 lanes.add(CompletableFuture.completedFuture(null));
@@ -467,7 +463,6 @@ public final class GltfModelManager implements PreparableReloadListener {
         private Prepared substitute(GltfModel model, ResourceLocation id, GltfEmbeddedTexture embedded, Throwable reason) {
             lostTextures.put(id, "Texture " + id + " cannot be used: " + reason.getMessage());
             LOGGER.warn("Drawing {} without texture {}: {}. Support: {}", model.location(), id, reason.getMessage(), GltfRendererApi.SUPPORT_URL);
-            // Models can share one broken image for different purposes. The visible checkerboard wins.
             boolean visible = data.models().values().stream().anyMatch(user -> user.usesTexture(id) && user.neutralTexel(id) == null);
             Integer texel = visible ? null : model.neutralTexel(id);
             try (var decoded = texel == null ? GltfTextureDecoder.pixels(2, 0xffff00ff, 0xff000000, 0xff000000, 0xffff00ff)

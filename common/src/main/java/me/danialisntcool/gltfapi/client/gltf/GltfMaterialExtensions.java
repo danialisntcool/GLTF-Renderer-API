@@ -137,7 +137,6 @@ public record GltfMaterialExtensions(Clearcoat clearcoat, Transmission transmiss
         return new GltfMaterialExtensions(clearcoat, transmission, volume, ior, sheen, specular, value);
     }
 
-    // An index of zero means total reflection.
     public float dielectricReflectance() {
         float ratio = (ior - 1) / (ior + 1);
         return ratio * ratio;

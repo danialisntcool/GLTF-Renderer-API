@@ -31,7 +31,6 @@ public final class GltfRenderMetrics {
 
     static void triangles(long count) { triangles += count; }
 
-    // Includes triangles handed to caller buffers, which the caller draws later.
     public static long triangles() { return triangles; }
 
     private static long occluded;

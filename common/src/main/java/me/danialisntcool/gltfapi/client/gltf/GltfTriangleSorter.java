@@ -72,7 +72,6 @@ final class GltfTriangleSorter {
         }
     }
 
-    // Two stable passes over 16-bit distances. Farther triangles get smaller keys and equal ones keep their file order.
     private void order(int count, float nearest, float farthest) {
         float scale = farthest > nearest ? 65535 / (farthest - nearest) : 0;
         java.util.Arrays.fill(FIRST, 0);

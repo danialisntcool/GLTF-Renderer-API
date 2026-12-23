@@ -68,7 +68,6 @@ public final class GltfShaders {
         FAILED.clear();
     }
 
-    // Called while the loading screen is up, so the first draw in the world does not wait for the driver.
     public static void prepare(boolean surface, boolean layered, boolean dissolving, boolean impostors) {
         if (surface) {
             surfaceModelShader();

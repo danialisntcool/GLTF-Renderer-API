@@ -100,7 +100,6 @@ final class GltfSceneColor {
         captures = 0;
     }
 
-    // A new copy lets a model see its own opaque parts, up to a fixed count per stage.
     static void refresh() {
         if (captures < COPIES_PER_STAGE) captured = null;
     }

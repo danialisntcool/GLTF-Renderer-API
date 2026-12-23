@@ -70,6 +70,7 @@ final class GltfPoseCacheTest {
         assertNotSame(first, model.renderState("Move", 2, null, offsets));
         GltfRenderState recent = model.renderState("Move", 3, null, offsets);
         GltfFrame.begin();
+        GltfFrame.begin();
         for (int index = 0; index <= ModMetadata.POSE_CACHE_ENTRIES; index++) {
             model.renderState("Move", 20 + index, null, offsets);
         }
@@ -87,6 +88,18 @@ final class GltfPoseCacheTest {
             for (int entity = 0; entity < 60; entity++) {
                 assertSame(poses.get(entity), model.renderState("Move", entity / 10F, null, offsets), "Later passes repeat every pose");
             }
+        }
+    }
+
+    @Test
+    void aNewPoseDoesNotPushOutThePosesOfTheLastFrame() {
+        try (GltfModel model = model()) {
+            var offsets = new GltfNodeRotationOffsets();
+            var far = new java.util.ArrayList<GltfRenderState>();
+            for (int copy = 0; copy < 40; copy++) far.add(model.renderState("Move", copy / 10F, null, offsets));
+            GltfFrame.begin();
+            model.renderState("Move", 9.75F, null, offsets);
+            for (int copy = 0; copy < 40; copy++) assertSame(far.get(copy), model.renderState("Move", copy / 10F, null, offsets));
         }
     }
 
@@ -126,23 +139,27 @@ final class GltfPoseCacheTest {
     }
 
     @Test
-    void sharesJointMatricesAcrossMaterialsButKeepsMeshSpaceAndPoseSeparate() {
+    void everyMeshOfASkinSharesItsJointsWhereverItsNodeIs() {
         GltfPrimitive first = skinnedPrimitive(0, 0);
         GltfPrimitive sameNode = skinnedPrimitive(0, 0);
         GltfPrimitive otherNode = skinnedPrimitive(1, 0);
         GltfPrimitive otherSkin = skinnedPrimitive(0, 1);
+        GltfPrimitive spread = skinnedPrimitive(1, 0, List.of(new Matrix4f().translation(0, 4, 0)));
         List<GltfNode> nodes = List.of(root("Mesh A", 3), root("Mesh B", 8), root("Joint", 11));
         List<GltfSkin> skins = List.of(new GltfSkin("A", new int[]{2}, List.of(new Matrix4f())),
                 new GltfSkin("B", new int[]{2}, List.of(new Matrix4f().translation(1, 0, 0))));
         try (GltfModel model = new GltfModel(ResourceLocation.fromNamespaceAndPath("test", "rig"),
-                List.of(first, sameNode, otherNode, otherSkin), Map.of(), nodes,
+                List.of(first, sameNode, otherNode, otherSkin, spread), Map.of(), nodes,
                 List.of(new GltfScene("Scene", new int[]{0, 1, 2})), 0, List.of(), skins)) {
             GltfRenderState state = pose(model, GltfRenderOptions.DEFAULT);
             float[] palette = model.skinMatrices(first, state);
             assertSame(palette, model.skinMatrices(sameNode, state));
-            assertEquals(8.0F, palette[12]);
-            assertEquals(3.0F, model.skinMatrices(otherNode, state)[12]);
-            assertEquals(9.0F, model.skinMatrices(otherSkin, state)[12]);
+            assertEquals(11.0F, palette[12]);
+            assertSame(palette, model.skinMatrices(otherNode, state));
+            assertEquals(0.0F, GltfModel.place(otherNode, state).m30());
+            assertEquals(12.0F, model.skinMatrices(otherSkin, state)[12]);
+            assertEquals(3.0F, model.skinMatrices(spread, state)[12]);
+            assertEquals(8.0F, GltfModel.place(spread, state).m30());
             GltfNodeRotationOffsets rotations = new GltfNodeRotationOffsets().set("Joint", new Quaternionf().rotateX(1));
             assertNotSame(palette, model.skinMatrices(first, pose(model,
                     GltfRenderOptions.DEFAULT.withNodeRotationOffsets(rotations))));
@@ -160,10 +177,14 @@ final class GltfPoseCacheTest {
     }
 
     private static GltfPrimitive skinnedPrimitive(int node, int skin) {
+        return skinnedPrimitive(node, skin, List.of());
+    }
+
+    private static GltfPrimitive skinnedPrimitive(int node, int skin, List<Matrix4f> instances) {
         return new GltfPrimitive(new float[3], new float[3], new float[2], new float[2],
                 new float[]{1, 1, 1, 1}, new float[4], new float[]{1, 0, 0, 0}, new float[0][], new float[0][],
                 new int[]{0, 0, 0}, new GltfMaterial(null, null, null, null, null,
                 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, GltfMaterial.AlphaMode.OPAQUE, 0.5F, false, false),
-                new Matrix4f(), node, skin, List.of());
+                new Matrix4f(), node, skin, instances);
     }
 }

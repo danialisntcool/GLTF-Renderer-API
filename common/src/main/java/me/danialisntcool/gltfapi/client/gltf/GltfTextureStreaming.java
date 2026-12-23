@@ -170,7 +170,6 @@ final class GltfTextureStreaming implements AutoCloseable {
         return registered.size();
     }
 
-    // Only streamed textures keep their encoded source, so only those can be recognized as unchanged.
     Map<GltfTextureCatalog.Source, ResourceLocation> sources() {
         Map<GltfTextureCatalog.Source, ResourceLocation> result = new HashMap<>();
         slots.forEach((id, slot) -> result.put(new GltfTextureCatalog.Source(slot.preview.source, slot.preview.sampler, slot.preview.color), id));
@@ -203,7 +202,6 @@ final class GltfTextureStreaming implements AutoCloseable {
         return !slots.isEmpty();
     }
 
-    // The nearest point of the posed part counts. Its middle can be far away on large meshes, and joints can move or scale it.
     void request(GltfModel model, GltfRenderState state, GltfPrimitive primitive, Matrix4f view, boolean gui) {
         GltfMaterial material = primitive.material();
         if (material.baseColorTexture() == null && (material.unlit() || material.normalTexture() == null
@@ -213,14 +211,25 @@ final class GltfTextureStreaming implements AutoCloseable {
             request(material, 0);
             return;
         }
-        request(material, band(distanceSquared(model, state, primitive, view, settings.distance * settings.distance)));
+        if (streams(material)) request(material, band(distanceSquared(model, state, primitive, view, settings.distance * settings.distance)));
     }
 
-    // Stops at the first instance that is near enough.
+    private boolean streams(GltfMaterial material) {
+        if (streams(material.baseColorTexture()) || streams(material.metallicRoughnessTexture()) || streams(material.normalTexture())
+                || streams(material.occlusionTexture()) || streams(material.emissiveTexture())) return true;
+        if (!material.extensions().layered()) return false;
+        for (int slot = 0; slot < GltfMaterialExtensions.TEXTURES; slot++) if (streams(material.extensions().texture(slot))) return true;
+        return false;
+    }
+
+    private boolean streams(GltfTextureInfo info) {
+        return info != null && slots.containsKey(info.texture());
+    }
+
     static double distanceSquared(GltfModel model, GltfRenderState state, GltfPrimitive primitive, Matrix4f view, double enough) {
         double closest = Double.POSITIVE_INFINITY;
         float[] box = state.primitiveBounds(model, primitive);
-        NODE.set(view).mul(state.transforms()[primitive.nodeIndex()]);
+        NODE.set(view).mul(GltfModel.place(primitive, state));
         for (Matrix4f instance : primitive.instances()) {
             NODE.mul(instance, PLACED).transformAab(LOW.set(box[0], box[1], box[2]), HIGH.set(box[3], box[4], box[5]), MINIMUM, MAXIMUM);
             closest = Math.min(closest, MINIMUM.max(MAXIMUM.negate()).max(ORIGIN).lengthSquared());
@@ -354,7 +363,6 @@ final class GltfTextureStreaming implements AutoCloseable {
         int drop = next.target;
         var preview = next.preview;
         long bytes = preview.layout.bytes(drop, preview.sampler);
-        // A cached icon asks only once, so its texture still loads later, but never at the cost of others.
         if (next.lastSeen != now && resident + bytes > limit) return;
         if (resident + bytes > limit) {
             long available = limit - resident + next.detailBytes;

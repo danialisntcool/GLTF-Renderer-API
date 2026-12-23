@@ -15,7 +15,6 @@ final class GltfNativeState implements AutoCloseable {
     private static long counter, current;
     private final long outer = current;
 
-    // Zero outside of any saved state. Bindings made in one scope stay valid until it changes.
     static long scope() {
         return current;
     }
@@ -64,12 +63,10 @@ final class GltfNativeState implements AutoCloseable {
         GlStateManager._activeTexture(activeTexture);
     }
 
-    // For draws with this mod's own shaders, which report every unit before they bind it.
     static GltfNativeState forModels() {
         return new GltfNativeState(10, GltfModelShader.direct());
     }
 
-    // Leaves the unit active.
     static void beforeBind(int unit) {
         GlStateManager._activeTexture(GL13.GL_TEXTURE0 + unit);
         if (open != null && unit < open.textureBindings.length) open.save(unit);
@@ -94,16 +91,17 @@ final class GltfNativeState implements AutoCloseable {
 
     private static long lightFrame = -1;
     private static int lightTexture;
+    private static Object light;
 
-    // The first call of a frame also sets the filter of the light map, which binds it to the active unit.
     static void useWorldLight() {
         var renderer = net.minecraft.client.Minecraft.getInstance().gameRenderer;
-        if (lightFrame != GltfFrame.index()) {
+        if (lightFrame != GltfFrame.index() || light != renderer.lightTexture()) {
             beforeBind(GlStateManager._getActiveTexture() - GL13.GL_TEXTURE0);
             renderer.lightTexture().turnOnLightLayer();
             GltfModelShader.forgetTextures();
             lightTexture = RenderSystem.getShaderTexture(2);
             lightFrame = GltfFrame.index();
+            light = renderer.lightTexture();
         } else RenderSystem.setShaderTexture(2, lightTexture);
         renderer.overlayTexture().setupOverlayColor();
         RenderSystem.setShaderTexture(6, RenderSystem.getShaderTexture(1));

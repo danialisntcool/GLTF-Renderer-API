@@ -60,6 +60,26 @@ class GltfLoaderToleranceTest {
     }
 
     @Test
+    void unusableAnimationTracksAndSkinsNeverRemoveTheModel() throws IOException {
+        var fixture = new GltfFixture();
+        fixture.quad(fixture.material("{}"));
+        int steps = fixture.accessor(5126, "SCALAR", 0, 1, 1, 2), moves = fixture.accessor(5126, "VEC3", 0, 0, 0, 2, 0, 0, 6, 0, 0, 8, 0, 0);
+        int weights = fixture.accessor(5126, "SCALAR", 0, 0, 1, 1);
+        fixture.node("{\"mesh\":0,\"skin\":0,\"weights\":[0.5]}").node("{\"matrix\":[1,0,0,0,0,1,0,0,0,0,1,0,3,0,0,1]}")
+                .extra("\"skins\":[{\"joints\":[1]}],\"animations\":[{\"name\":\"Jump\",\"samplers\":[{\"input\":%d,\"output\":%d},{\"input\":%d,\"output\":%d}],\"channels\":["
+                        .formatted(steps, moves, steps, weights)
+                        + "{\"sampler\":0,\"target\":{\"node\":0,\"path\":\"translation\"}},{\"sampler\":0,\"target\":{\"node\":1,\"path\":\"translation\"}},"
+                        + "{\"sampler\":1,\"target\":{\"node\":0,\"path\":\"weights\"}}]}]");
+        try (var model = load(fixture)) {
+            assertEquals(-1, model.primitives().get(0).skinIndex());
+            assertEquals(1, model.renderState(GltfRenderOptions.DEFAULT.withAnimation("Jump", 0.5F)).transforms()[0].m30(), 1e-6F);
+            assertEquals(6, model.renderState(GltfRenderOptions.DEFAULT.withAnimation("Jump", 1)).transforms()[0].m30(), 1e-6F);
+            assertEquals(7, model.renderState(GltfRenderOptions.DEFAULT.withAnimation("Jump", 1.5F)).transforms()[0].m30(), 1e-6F);
+            assertEquals(3, model.renderState(GltfRenderOptions.DEFAULT.withAnimation("Jump", 1)).transforms()[1].m30());
+        }
+    }
+
+    @Test
     void missingImagesNeverRemoveTheModel() throws IOException {
         for (String uri : List.of("gone.png", "Upper.png", "with space.png", "data:image/png;base64,***")) {
             var fixture = new GltfFixture();

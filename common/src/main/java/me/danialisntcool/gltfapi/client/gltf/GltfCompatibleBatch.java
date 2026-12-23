@@ -1,6 +1,5 @@
 package me.danialisntcool.gltfapi.client.gltf;
 
-import me.danialisntcool.gltfapi.client.platform.Platform;
 import me.danialisntcool.gltfapi.client.platform.Vertices;
 import me.danialisntcool.gltfapi.client.platform.MeshWriter;
 import com.mojang.blaze3d.systems.RenderSystem;
@@ -37,7 +36,6 @@ public final class GltfCompatibleBatch implements AutoCloseable {
     private static long retainedBytes;
     private final boolean shadowPass;
     private final Map<RenderType, GeometryGroup> groups = new LinkedHashMap<>();
-    private final GltfBatchPoses states = new GltfBatchPoses();
     private final List<TransparentCall> transparent = new ArrayList<>();
     private final GltfNodeCuller culler = new GltfNodeCuller();
 
@@ -56,15 +54,14 @@ public final class GltfCompatibleBatch implements AutoCloseable {
         submit(model, pose, normal, buffers, packedLight, packedOverlay, options, mode);
     }
 
-    // False when nothing of the model can be seen.
     public boolean submit(GltfModel model, Matrix4f pose, Matrix3f normal,
                           MultiBufferSource buffers, int packedLight, int packedOverlay,
                           me.danialisntcool.gltfapi.api.client.GltfRenderOptions options, GltfRenderMode mode) {
         boolean pbr = GltfRenderer.usesBufferedPbr(mode);
         boolean custom = GltfMaterialRenderers.find(model.location()) != null;
         boolean shaderGeometryCache = !pbr && (shadowPass || GltfShaderPackCompat.isShaderPackInUse())
-                && Platform.BATCHES_WITH_SHADER_PACKS && me.danialisntcool.gltfapi.client.GltfClientConfig.SHADER_GEOMETRY_CACHE.get();
-        GltfRenderState state = states.get(model, options);
+                && me.danialisntcool.gltfapi.client.GltfClientConfig.SHADER_GEOMETRY_CACHE.get();
+        GltfRenderState state = model.renderState(options);
         if (!GltfRenderer.drawsUndithered(options)) return false;
         Matrix4f view = culler.modelView(pose);
         var coverage = shadowPass ? GltfNodeCuller.Coverage.INSIDE : culler.begin(model, state, view);
@@ -73,12 +70,19 @@ public final class GltfCompatibleBatch implements AutoCloseable {
         boolean scene = pbr && !shadowPass && model.hasTransmission(options) && GltfTransmission.usesScene();
         var streaming = !shadowPass ? GltfModelManager.getInstance().streaming() : null;
         boolean gui = streaming != null && GltfRenderer.drawsGui();
-        for (GltfPrimitive primitive : model.primitives(options)) {
-            if (!state.visibleNodes().get(primitive.nodeIndex())) {
+        boolean joined = shaderGeometryCache && !custom && (GltfGpuDeformer.available() || GltfPackProgram.available());
+        int tint = joined && GltfPackProgram.available() ? model.copyTint(options) : 0;
+        List<GltfPrimitive> parts = !joined ? model.primitives(options) : tint == 0 ? model.parts(options, state) : model.untintedParts(options, state);
+        if (tint != 0 && !parts.stream().allMatch(part -> GltfPackBatch.accepts(part) && !GltfShaderMaterialTextures.bakesTint(part.material()))) {
+            tint = 0;
+            parts = model.parts(options, state);
+        }
+        for (GltfPrimitive primitive : parts) {
+            if (!model.visible(primitive, state)) {
                 continue;
             }
             if (streaming != null) streaming.request(model, state, primitive, view, gui);
-            Matrix4f nodeTransform = state.transforms()[primitive.nodeIndex()];
+            Matrix4f nodeTransform = GltfModel.place(primitive, state);
             if (scene && !custom && GltfTransmission.deferrable(model, primitive)) {
                 for (Matrix4f instance : primitive.instances()) {
                     Matrix4f local = new Matrix4f(nodeTransform).mul(instance);
@@ -108,12 +112,12 @@ public final class GltfCompatibleBatch implements AutoCloseable {
                 if (partial && !culler.visible(model, state, primitive, new Matrix4f(nodeTransform).mul(instance))) continue;
                 if (group == null) {
                     RenderType type = pbr ? GltfBufferedPbrTypes.get(primitive)
-                            : GltfRenderer.compatibleRenderType(primitive.material(), shadowPass);
+                            : primitive.compatibleType(shadowPass);
                     group = groups.computeIfAbsent(type, ignored -> acquire(type.format()));
                 }
                 group.add(model, state, primitive, new Matrix4f(base).mul(instance),
                         packedLight, packedOverlay, pbr, shaderGeometryCache,
-                        mirroredNode ^ GltfNativeBatch.flips(primitive, instance));
+                        mirroredNode ^ GltfNativeBatch.flips(primitive, instance), tint);
             }
         }
         return true;
@@ -142,7 +146,6 @@ public final class GltfCompatibleBatch implements AutoCloseable {
     public void close() {
         for (GeometryGroup group : groups.values()) release(group);
         groups.clear();
-        states.clear();
         transparent.clear();
     }
 
@@ -197,11 +200,15 @@ public final class GltfCompatibleBatch implements AutoCloseable {
 
         private void add(GltfModel model, GltfRenderState state, GltfPrimitive primitive,
                          Matrix4f transform, int packedLight, int packedOverlay, boolean pbr,
-                         boolean shaderGeometryCache, boolean mirrored) {
+                         boolean shaderGeometryCache, boolean mirrored, int tint) {
+            if (shaderGeometryCache && GltfPackBatch.accepts(primitive)) {
+                cachedCalls.add(new CachedCall(model, state, primitive, transform, packedLight, packedOverlay, mirrored, tint));
+                return;
+            }
             if (shaderGeometryCache && GltfShaderGeometryCache.canCache(primitive)) {
                 boolean large = primitive.indices().length >= LARGE_MESH;
                 if (large || !streaming) {
-                    cachedCalls.add(new CachedCall(model, state, primitive, transform, packedLight, packedOverlay, mirrored));
+                    cachedCalls.add(new CachedCall(model, state, primitive, transform, packedLight, packedOverlay, mirrored, 0));
                     if (!large && ++smallCalls > 32) streamCached();
                     return;
                 }
@@ -244,10 +251,15 @@ public final class GltfCompatibleBatch implements AutoCloseable {
                     throw new IllegalStateException("The active glTF compatibility RenderType has no shader | Support: "
                             + GltfRendererApi.SUPPORT_URL);
                 }
+                GltfPackProgram together = cachedCalls.isEmpty() ? null : GltfPackProgram.of(shader);
                 for (CachedCall call : cachedCalls) {
-                    GltfShaderGeometryCache.draw(call.model, call.state, call.primitive, call.transform,
+                    if (together != null && GltfPackBatch.accepts(call.primitive)) GltfPackBatch.add(together, shader, call.model, call.state,
+                            call.primitive, call.transform, call.light, call.overlay, call.mirrored, call.tint);
+                    else if (call.tint == 0) GltfShaderGeometryCache.draw(call.model, call.state, call.primitive, call.transform,
                             call.light, call.overlay, shader, call.mirrored);
+                    else drawTinted(call, shader);
                 }
+                if (together != null) GltfPackBatch.flush(together, shader);
                 for (GltfGpuBuffer buffer : buffers) {
                     buffer.drawWithShader(RenderSystem.getModelViewMatrix(),
                             RenderSystem.getProjectionMatrix(), shader);
@@ -255,6 +267,21 @@ public final class GltfCompatibleBatch implements AutoCloseable {
             } finally {
                 renderType.clearRenderState();
                 reset();
+            }
+        }
+
+        private static void drawTinted(CachedCall call, ShaderInstance shader) {
+            float[] before = RenderSystem.getShaderColor().clone();
+            float[] tint = new float[3];
+            for (int channel = 0; channel < 3; channel++) {
+                float root = (call.tint - 1 >> 16 - channel * 8 & 255) / 255F;
+                tint[channel] = before[channel] * GltfMaterial.srgb(root * root);
+            }
+            RenderSystem.setShaderColor(tint[0], tint[1], tint[2], before[3]);
+            try {
+                GltfShaderGeometryCache.draw(call.model, call.state, call.primitive, call.transform, call.light, call.overlay, shader, call.mirrored);
+            } finally {
+                RenderSystem.setShaderColor(before[0], before[1], before[2], before[3]);
             }
         }
 
@@ -347,6 +374,8 @@ public final class GltfCompatibleBatch implements AutoCloseable {
                         float[] colors = primitive.colors();
                         float[] uvs = primitive.compatibleUvs();
                         boolean baked = GltfShaderMaterialTextures.bakesTint(material);
+                        float red = baked ? 1 : material.compatibleRed(), green = baked ? 1 : material.compatibleGreen();
+                        float blue = baked ? 1 : material.compatibleBlue(), alpha = material.compatibleAlpha();
                         Vector3f position = new Vector3f();
                         Vector3f normal = new Vector3f();
                         for (int vertex = 0; vertex < sourceVertexCount; vertex++) {
@@ -361,10 +390,8 @@ public final class GltfCompatibleBatch implements AutoCloseable {
                             float u = uvs[textureOffset];
                             float v = uvs[textureOffset + 1];
                             Vertices.entity(vertices, position.x, position.y, position.z,
-                                    GltfMaterial.srgb(colors[colorOffset] * (baked ? 1 : material.compatibleRed())),
-                                    GltfMaterial.srgb(colors[colorOffset + 1] * (baked ? 1 : material.compatibleGreen())),
-                                    GltfMaterial.srgb(colors[colorOffset + 2] * (baked ? 1 : material.compatibleBlue())),
-                                    colors[colorOffset + 3] * material.compatibleAlpha(), u, v, packedOverlay,
+                                    GltfMaterial.srgb(colors[colorOffset] * red), GltfMaterial.srgb(colors[colorOffset + 1] * green),
+                                    GltfMaterial.srgb(colors[colorOffset + 2] * blue), colors[colorOffset + 3] * alpha, u, v, packedOverlay,
                                     material.unlit() ? 15728880 : packedLight, normal.x, normal.y, normal.z);
                         }
                     }
@@ -408,7 +435,7 @@ public final class GltfCompatibleBatch implements AutoCloseable {
     }
 
     private record CachedCall(GltfModel model, GltfRenderState state, GltfPrimitive primitive, Matrix4f transform,
-                              int light, int overlay, boolean mirrored) {
+                              int light, int overlay, boolean mirrored, int tint) {
     }
 
     private record TransparentCall(GltfModel model, GltfRenderState state, GltfPrimitive primitive,

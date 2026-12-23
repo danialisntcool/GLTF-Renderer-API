@@ -24,6 +24,7 @@ final class GltfGpuBuffer implements AutoCloseable {
             "Sampler0", "Sampler1", "Sampler2", "Sampler3", "Sampler4", "Sampler5",
             "Sampler6", "Sampler7", "Sampler8", "Sampler9", "Sampler10", "Sampler11"
     };
+    private static final int JOINT_ATTRIBUTE = GltfVertexFormats.EXTENDED_MODEL.getElementAttributeNames().indexOf("Joints");
     static final int TANGENT_ATTRIBUTE = GltfVertexFormats.EXTENDED_MODEL.getElementAttributeNames().indexOf("Tangent");
     static final int ADDITIONAL_UV_ATTRIBUTE = GltfVertexFormats.EXTENDED_MODEL.getElementAttributeNames().indexOf("AdditionalUv");
     private final VertexFormat format;
@@ -81,6 +82,66 @@ final class GltfGpuBuffer implements AutoCloseable {
             }
             storageBytes += data.remaining();
             GltfRenderMetrics.upload(data.remaining());
+        } finally {
+            GlStateManager._glBindVertexArray(previousVao);
+            GlStateManager._glBindBuffer(GL15.GL_ARRAY_BUFFER, previousBuffer);
+            BufferUploader.invalidate();
+        }
+    }
+
+    static final int JOINT_BYTES = 16;
+
+    void attachPackJoints(ByteBuffer data) {
+        RenderSystem.assertOnRenderThreadOrInit();
+        int previousVao = GL11.glGetInteger(GL30.GL_VERTEX_ARRAY_BINDING);
+        int previousBuffer = GL11.glGetInteger(GL15.GL_ARRAY_BUFFER_BINDING);
+        try {
+            surfaceBufferId = GlStateManager._glGenBuffers();
+            GlStateManager._glBindVertexArray(arrayObjectId);
+            GlStateManager._glBindBuffer(GL15.GL_ARRAY_BUFFER, surfaceBufferId);
+            GL15.glBufferData(GL15.GL_ARRAY_BUFFER, data, GL15.GL_STATIC_DRAW);
+            GlStateManager._enableVertexAttribArray(GltfPackProgram.JOINTS);
+            GlStateManager._vertexAttribPointer(GltfPackProgram.JOINTS, 4, GL11.GL_UNSIGNED_BYTE, false, JOINT_BYTES, 0);
+            GlStateManager._enableVertexAttribArray(GltfPackProgram.WEIGHTS);
+            GlStateManager._vertexAttribPointer(GltfPackProgram.WEIGHTS, 4, GL11.GL_UNSIGNED_SHORT, true, JOINT_BYTES, 4);
+            GlStateManager._enableVertexAttribArray(GltfPackProgram.VERTEX);
+            GlStateManager._vertexAttribIPointer(GltfPackProgram.VERTEX, 1, GL11.GL_INT, JOINT_BYTES, 12);
+            storageBytes += data.remaining();
+            GltfRenderMetrics.upload(data.remaining());
+        } finally {
+            GlStateManager._glBindVertexArray(previousVao);
+            GlStateManager._glBindBuffer(GL15.GL_ARRAY_BUFFER, previousBuffer);
+            BufferUploader.invalidate();
+        }
+    }
+
+    void drawCopies(int mode, int copies, GltfShaderPackCompat.EntityState ids) {
+        if (lighting[2] >= 0 && ids != null) {
+            GL30.glVertexAttribI4i(lighting[2], ids.entity() & 65535, ids.blockEntity() & 65535, ids.item() & 65535, 1);
+        }
+        int previousVao = GL11.glGetInteger(GL30.GL_VERTEX_ARRAY_BINDING);
+        int timing = GltfGpuTiming.begin();
+        try {
+            GlStateManager._glBindVertexArray(arrayObjectId);
+            GL31.glDrawElementsInstanced(mode, indexCount, GL11.GL_UNSIGNED_INT, 0L, copies);
+            GltfRenderMetrics.draw(copies);
+            GltfRenderMetrics.triangles(indexCount / 3L * copies);
+        } finally {
+            GltfGpuTiming.end(timing);
+            GlStateManager._glBindVertexArray(previousVao);
+            BufferUploader.invalidate();
+        }
+    }
+
+    void attachJoints() {
+        RenderSystem.assertOnRenderThreadOrInit();
+        int previousVao = GL11.glGetInteger(GL30.GL_VERTEX_ARRAY_BINDING);
+        int previousBuffer = GL11.glGetInteger(GL15.GL_ARRAY_BUFFER_BINDING);
+        try {
+            GlStateManager._glBindVertexArray(arrayObjectId);
+            GlStateManager._glBindBuffer(GL15.GL_ARRAY_BUFFER, vertexBufferId);
+            GlStateManager._enableVertexAttribArray(JOINT_ATTRIBUTE);
+            GlStateManager._vertexAttribPointer(JOINT_ATTRIBUTE, 1, GL11.GL_UNSIGNED_BYTE, false, format.getVertexSize(), format.getVertexSize() - 1);
         } finally {
             GlStateManager._glBindVertexArray(previousVao);
             GlStateManager._glBindBuffer(GL15.GL_ARRAY_BUFFER, previousBuffer);
@@ -269,7 +330,6 @@ final class GltfGpuBuffer implements AutoCloseable {
         }
     }
 
-    // The caller reports the instance data as submitted once all draws have read it.
     void drawInstances(Matrix4f modelView, Matrix4f projection, ShaderInstance shader,
                        int instances, int instanceTexture) {
         bindState(modelView, projection, shader);

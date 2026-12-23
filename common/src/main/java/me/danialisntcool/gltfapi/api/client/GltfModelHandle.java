@@ -60,7 +60,6 @@ public final class GltfModelHandle {
         return GltfApi.variantNames(this);
     }
 
-    /** Only materials referenced by a loaded primitive or its variants have prepared textures. */
     public Optional<GltfMaterial> material(int index) {
         return GltfApi.material(this, index);
     }

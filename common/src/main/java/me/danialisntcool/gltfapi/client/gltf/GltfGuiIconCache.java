@@ -51,10 +51,6 @@ public final class GltfGuiIconCache {
     private GltfGuiIconCache() {
     }
 
-    static boolean isIconCapture(MultiBufferSource buffers) {
-        return buffers == BUFFERS;
-    }
-
     public static void beginFrame() {
         if (!RETIRED.isEmpty() || !FREE.isEmpty() && idleFrames++ > IDLE_FRAMES) try (CaptureState ignored = new CaptureState(true)) {
             if (RETIRED.isEmpty()) {

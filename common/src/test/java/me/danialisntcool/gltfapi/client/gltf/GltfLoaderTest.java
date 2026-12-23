@@ -273,7 +273,7 @@ final class GltfLoaderTest {
     }
 
     @Test
-    void rejectsDuplicateAnimationPropertiesWithinOneClip() throws IOException {
+    void keepsTheFirstOfTwoChannelsForTheSameProperty() throws IOException {
         var data = triangleBytes(48).putFloat(0).putFloat(1).putFloat(2);
         writeModel("duplicate.gltf", """
                 {"asset":{"version":"2.0"},
@@ -288,8 +288,10 @@ final class GltfLoaderTest {
                      {"sampler":0,"target":{"node":0,"path":"translation"}}]}]}
                 """.formatted(Base64.getEncoder().encodeToString(data.array())));
         try (var resources = openPack()) {
-            var failure = assertThrows(GltfLoadException.class, () -> load(resources, "duplicate.gltf"));
-            assertTrue(failure.getMessage().contains("repeats TRANSLATION"));
+            try (var model = load(resources, "duplicate.gltf")) {
+                assertEquals(List.of("Animation 0"), model.animationNames());
+                assertEquals(2, model.animationClips().get("Animation 0").durationSeconds());
+            }
         }
     }
 

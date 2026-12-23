@@ -24,6 +24,11 @@ mat4 skinMatrix(int pose, vec4 joints, vec4 influences) {
     return skin;
 }
 
+mat3 normalTransform(mat3 linear) {
+    mat3 cofactor = mat3(cross(linear[1], linear[2]), cross(linear[2], linear[0]), cross(linear[0], linear[1]));
+    return dot(linear[0], cofactor[0]) < 0.0 ? -cofactor : cofactor;
+}
+
 void deform(int vertex, int pose, vec4 joints, vec4 influences, inout vec3 position, inout vec3 normal) {
     for (int i = 0; i < MorphCount; ++i) {
         float weight = texelFetch(Sampler8, pose + i / 4)[i % 4];
@@ -32,10 +37,14 @@ void deform(int vertex, int pose, vec4 joints, vec4 influences, inout vec3 posit
         position += morphDelta(index) * weight;
         normal += morphDelta(index + 1) * weight;
     }
-    if (HasSkin != 0) {
+    if (HasSkin == 1) {
         mat4 skin = skinMatrix(pose, joints, influences);
         position = (skin * vec4(position, 1.0)).xyz;
         normal = mat3(skin) * normal;
+    } else if (HasSkin == 2) {
+        mat4 part = jointMatrix(pose, int(joints.x));
+        position = (part * vec4(position, 1.0)).xyz;
+        normal = normalTransform(mat3(part)) * normal;
     }
 }
 
@@ -50,10 +59,10 @@ void deform(int vertex, int pose, vec4 joints, vec4 influences, inout vec3 posit
         if (MorphStride > 2) tangent.xyz += morphDelta(index + 2) * weight;
     }
     if (HasSkin != 0) {
-        mat4 skin = skinMatrix(pose, joints, influences);
+        mat4 skin = HasSkin == 1 ? skinMatrix(pose, joints, influences) : jointMatrix(pose, int(joints.x));
         mat3 linear = mat3(skin);
         position = (skin * vec4(position, 1.0)).xyz;
-        normal = linear * normal;
+        normal = (HasSkin == 1 ? linear : normalTransform(linear)) * normal;
         tangent.xyz = linear * tangent.xyz;
         if (determinant(linear) < 0.0) tangent.w = -tangent.w;
     }

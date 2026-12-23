@@ -35,15 +35,17 @@ void main() {
     int first = triangle * 3;
     for (int corner = 0; corner < 3; ++corner) {
         int index = int(indices[first + corner]);
-        int src = index * (HasSkin == 0 ? 9 : 17);
+        int src = index * (HasSkin == 1 ? 17 : 9);
         int dst = (first + corner) * OutputStride;
         vec3 position = inputVector(src).xyz;
         vec3 normal = unpackSnorm4x8(vertices[src + 8]).xyz;
         vec4 joints = vec4(0);
         vec4 weights = vec4(0);
-        if (HasSkin != 0) {
+        if (HasSkin == 1) {
             joints = inputVector(src + 9);
             weights = inputVector(src + 13);
+        } else if (HasSkin == 2) {
+            joints.x = float(vertices[src + 8] >> 24);
         }
         if (SurfaceStride > 0) {
             int address = index * SurfaceStride;

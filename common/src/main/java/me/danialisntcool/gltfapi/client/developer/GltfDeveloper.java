@@ -45,7 +45,6 @@ public final class GltfDeveloper {
         return OPEN;
     }
 
-    // While developer mode is off, none of the frame or tick listeners exist.
     public static void applyConfig() {
         boolean wanted = GltfClientConfig.DEVELOPER_MODE.get();
         if (wanted == (session != null)) return;

@@ -115,7 +115,7 @@ final class GltfValidator {
                         "Move buffers and images to separate files, or compress the geometry.");
                 return false;
             }
-            var container = GltfLoader.parseContainer(bytes, location);
+            var container = GltfContainer.parseContainer(bytes, location);
             binary = container.binaryChunk();
             root = JsonParser.parseString(container.json()).getAsJsonObject();
             return true;
@@ -241,13 +241,13 @@ final class GltfValidator {
 
     private static boolean isPlaceholder(JsonObject buffer) {
         JsonObject extensions = object(buffer, "extensions");
-        return extensions != null && extensions.has(GltfLoader.MESHOPT);
+        return GltfBuffers.meshopt(extensions) != null;
     }
 
     private byte[] load(String uri, String path) {
         try {
-            if (uri.startsWith("data:")) return GltfLoader.decodeDataUri(uri, location);
-            ResourceLocation target = GltfLoader.resolveRelative(uri, location);
+            if (uri.startsWith("data:")) return GltfContainer.decodeDataUri(uri, location);
+            ResourceLocation target = GltfContainer.resolveRelative(uri, location);
             var resource = resources.getResource(target);
             if (resource.isEmpty()) {
                 add(ERROR, path, "Missing file " + target, "Put the file next to the model, or correct the uri. Paths must be lower case.");
@@ -275,7 +275,7 @@ final class GltfValidator {
             long offset = number(view, "byteOffset", 0), length = number(view, "byteLength", -1);
             int stride = (int) number(view, "byteStride", 0);
             JsonObject extensions = object(view, "extensions");
-            boolean compressed = extensions != null && extensions.has(GltfLoader.MESHOPT);
+            boolean compressed = GltfBuffers.meshopt(extensions) != null;
             boolean valid = buffer >= 0;
             if (offset < 0 || length <= 0) {
                 add(ERROR, path, "The byte range is invalid (offset " + offset + ", length " + length + ")", "Export the model again.");
@@ -361,7 +361,6 @@ final class GltfValidator {
         return (int) (accessor.view.offset + accessor.offset + (long) item * stride);
     }
 
-    // Images that nothing draws are left out, because the game never opens them.
     private Set<Integer> usedImages() {
         Set<Integer> materials = new HashSet<>();
         for (JsonElement mesh : list(root, "meshes")) for (JsonElement part : list(mesh.getAsJsonObject(), "primitives")) {
@@ -460,7 +459,7 @@ final class GltfValidator {
             boolean plain = reference(texture, "source", images, path, false) >= 0;
             boolean compressed = basis != null && reference(basis, "source", images, path + "/extensions/KHR_texture_basisu", true) >= 0;
             if (!plain && !compressed) {
-                add(ERROR, path + "/source", "The texture has no usable image", "Point source at a PNG or JPEG image, or use KHR_texture_basisu.");
+                add(WARNING, path + "/source", "The texture has no usable image, so a replacement is shown", "Point source at a PNG or JPEG image, or use KHR_texture_basisu.");
             }
             reference(texture, "sampler", samplers, path, false);
         }
@@ -593,7 +592,7 @@ final class GltfValidator {
         }
         JsonObject attributes = object(primitive, "attributes");
         if (attributes == null || !attributes.has("POSITION")) {
-            add(ERROR, path + "/attributes", "The part has no POSITION attribute", "Export the mesh again.");
+            add(WARNING, path + "/attributes", "The part has no POSITION attribute and is not drawn", "Export the mesh again.");
             return;
         }
         int position = reference(attributes, "POSITION", accessors.size(), path + "/attributes", true);
@@ -724,7 +723,7 @@ final class GltfValidator {
                 for (int item = 0; item < primitives.size(); item++) {
                     JsonObject attributes = object(primitives.get(item).getAsJsonObject(), "attributes");
                     if (attributes != null && attributes.has("JOINTS_0") && attributes.has("WEIGHTS_0")) continue;
-                    add(ERROR, "/meshes/" + mesh + "/primitives/" + item + "/attributes", "Node " + index + " skins this part, but it has no joints or weights",
+                    add(WARNING, "/meshes/" + mesh + "/primitives/" + item + "/attributes", "Node " + index + " skins this part, but it has no joints or weights, so it follows the node",
                             "Bind the part to the armature, or move it to a node without a skin.");
                 }
             }
@@ -811,9 +810,9 @@ final class GltfValidator {
                 }
                 int node = reference(target, "node", nodes.size(), here + "/target", true);
                 if (node < 0) continue;
-                if (!targets.add(node + property)) add(ERROR, here + "/target", "Another channel already animates " + property + " of node " + node, "Merge the two channels.");
+                if (!targets.add(node + property)) add(WARNING, here + "/target", "Another channel already animates " + property + " of node " + node + ", so this one is ignored", "Merge the two channels.");
                 if (nodes.get(node).getAsJsonObject().has("matrix")) {
-                    add(ERROR, here + "/target/node", "Node " + node + " uses a matrix and cannot be animated", "Replace its matrix with translation, rotation and scale.");
+                    add(WARNING, here + "/target/node", "Node " + node + " uses a matrix and cannot be animated, so the channel is ignored", "Replace its matrix with translation, rotation and scale.");
                 }
             }
         }
@@ -830,12 +829,17 @@ final class GltfValidator {
         ByteBuffer data = input < 0 ? null : data(accessors.get(input));
         if (data == null || accessors.get(input).componentType != 5126) return;
         float previous = -1;
+        boolean jumps = false;
         for (int key = 0; key < accessors.get(input).count; key++) {
             float time = data.getFloat(start(accessors.get(input), key));
-            if (time < 0 || key > 0 && time <= previous) {
+            if (time < 0 || key > 0 && time < previous) {
                 add(ERROR, path + "/input", "Key " + key + " at " + time + " s does not come after the previous key (accessor " + input + ")",
-                        "Remove duplicate or negative keyframes.");
+                        "Sort the keyframes and remove negative ones.");
                 return;
+            }
+            if (key > 0 && time == previous && !jumps) {
+                jumps = true;
+                add(WARNING, path + "/input", "Two keys at " + time + " s make the animation jump (accessor " + input + ")", "Remove one of them, unless the jump is intended.");
             }
             previous = time;
         }
@@ -851,7 +855,6 @@ final class GltfValidator {
         }
     }
 
-    // Returns the index, or -1 when it is absent or invalid.
     private int reference(JsonObject object, String name, int size, String path, boolean required) {
         if (!object.has(name)) {
             if (required) add(ERROR, path + "/" + name, name + " is missing", "Export the model again.");

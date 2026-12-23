@@ -1,7 +1,6 @@
 package me.danialisntcool.gltfapi.api.client;
 
 
-/** Timing data shared by controllers. Keyframe indices address the sorted union of channel times. */
 public final class GltfAnimationClip {
     private final float duration;
     private final float[] times;

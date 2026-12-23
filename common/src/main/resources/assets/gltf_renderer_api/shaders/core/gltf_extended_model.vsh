@@ -24,6 +24,7 @@ uniform float Dissolve;
 uniform ivec2 SurfaceAttributes;
 uniform float RefractionRatio;
 #moj_import <gltf_renderer_api:gltf_pose.glsl>
+#moj_import <gltf_renderer_api:gltf_tint.glsl>
 
 out float vertexDistance;
 out vec4 vertexColor;
@@ -47,6 +48,7 @@ void main() {
     vec3 skinnedNormal = Normal;
     vec4 skinnedTangent = SurfaceAttributes.x == 1 ? Tangent : vec4(0.0);
     int poseOffset = 0;
+    float tint = 0.0;
     float dissolve = Dissolve;
     mat4 drawMatrix = ModelViewMat;
     mat3 normalMatrix = NormalMat;
@@ -60,8 +62,10 @@ void main() {
         poseOffset = PoseBase + int(normalColumn.w);
         vec4 dissolveColumn = texelFetch(Sampler8, first + 5);
         dissolve = dissolveColumn.w;
+        vec4 lastColumn = texelFetch(Sampler8, first + 6);
         normalMatrix = mat3(ModelViewMat) * mat3(normalColumn.xyz,
-                dissolveColumn.xyz, texelFetch(Sampler8, first + 6).xyz);
+                dissolveColumn.xyz, lastColumn.xyz);
+        tint = lastColumn.w;
         drawMatrix = ModelViewMat * instanceMatrix;
         ivec4 instanceLighting = ivec4(texelFetch(Sampler8, first + 7));
         lightUv = instanceLighting.xy;
@@ -71,7 +75,7 @@ void main() {
     vec4 position = drawMatrix * vec4(skinnedPosition, 1.0);
     gl_Position = ProjMat * position;
     vertexDistance = gltf_fog_distance(IViewRotMat * position.xyz, FogShape);
-    vertexColor = Color;
+    vertexColor = vec4(Color.rgb * copyTint(tint), Color.a);
     // The lightmap has no alpha, so its slot carries the dissolve share.
     lightMapColor = vec4(texelFetch(Sampler2, clamp(lightUv / 16, ivec2(0), ivec2(15)), 0).rgb, dissolve);
     overlayColor = texelFetch(Sampler6, clamp(overlayUv, ivec2(0), ivec2(15)), 0);

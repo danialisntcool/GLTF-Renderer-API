@@ -39,7 +39,6 @@ public final class MeshWriter {
             return data.drawState().format();
         }
 
-        // Also releases the mesh.
         public void draw() {
             BufferUploader.drawWithShader(data);
         }

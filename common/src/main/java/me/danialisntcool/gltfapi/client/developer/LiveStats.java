@@ -16,7 +16,6 @@ final class LiveStats {
     private long trianglesBefore;
     private boolean timing;
 
-    // Values are averages per frame over the last half second. A negative GPU time means it is not available.
     record Sample(double frame, double slowest, double submit, double gpu, double draws, double instanced, double triangles, double requests,
                   double culled, double occluded, double parts, double impostors, double uploads) {
     }

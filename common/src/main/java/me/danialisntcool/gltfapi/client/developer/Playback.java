@@ -3,7 +3,6 @@ package me.danialisntcool.gltfapi.client.developer;
 import me.danialisntcool.gltfapi.api.client.GltfAnimationClip;
 import net.minecraft.Util;
 
-// Owns its clock, so previews never touch gameplay controllers or their events.
 final class Playback {
     static final float[] SPEEDS = {0.1F, 0.25F, 0.5F, 1, 2};
     String clip;
@@ -48,7 +47,6 @@ final class Playback {
         time = Math.max(0, Math.min(timing.durationSeconds(), seconds));
     }
 
-    // Moves to the next keyframe in the given direction.
     void step(int direction, GltfAnimationClip timing) {
         float target = direction > 0 ? timing.durationSeconds() : 0;
         for (int index = 0; index < timing.keyframeCount(); index++) {

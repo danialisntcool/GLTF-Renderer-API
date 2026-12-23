@@ -1,6 +1,5 @@
 package me.danialisntcool.gltfapi.client.gltf;
 
-/** Dimensions and byte costs before allocating GL storage. Zero supplied levels means a generated RGBA chain. */
 record GltfTextureLayout(int width, int height, int levels, int blockBytes, boolean resizable) {
     static GltfTextureLayout rgba(int width, int height) {
         return new GltfTextureLayout(width, height, 0, 0, true);

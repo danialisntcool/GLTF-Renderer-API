@@ -14,6 +14,6 @@ record GltfSkin(String name, int[] joints, List<Matrix4f> inverseBindMatrices, i
 
     GltfSkin {
         joints = Arrays.copyOf(joints, joints.length);
-        inverseBindMatrices = inverseBindMatrices.stream().map(Matrix4f::new).toList();
+        inverseBindMatrices = inverseBindMatrices.stream().map(matrix -> new Matrix4f(matrix).determineProperties()).toList();
     }
 }

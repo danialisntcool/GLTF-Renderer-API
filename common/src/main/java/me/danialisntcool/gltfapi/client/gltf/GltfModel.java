@@ -23,6 +23,13 @@ import me.danialisntcool.gltfapi.generated.ModMetadata;
 
 public final class GltfModel implements AutoCloseable {
     private static final org.slf4j.Logger LOGGER = com.mojang.logging.LogUtils.getLogger();
+    private static final int MIN_POSES = 16;
+    private static final int MAX_POSES = 1024;
+    private static final int MAX_POSE_NODES = 65536;
+    private static final float[] NO_WEIGHTS = {};
+    private static final Matrix4f IDENTITY = new Matrix4f();
+    private static final byte JOINED = 1, SEPARATE = 2;
+    private static final Matrix4f HIDDEN = new Matrix4f().zero();
     private final ResourceLocation location;
     private final Map<String, java.util.Set<String>> missingNames = new HashMap<>();
     private boolean requiresCpuDeformation;
@@ -34,16 +41,22 @@ public final class GltfModel implements AutoCloseable {
     private final List<GltfNode> nodes;
     private final int[] nodeOrder;
     private final Matrix4f[] restTransforms;
-    private final int[] skinnedLeaves;
     private final List<GltfScene> scenes;
     private final BitSet[] sceneMembership;
     private final int defaultScene;
     private final List<GltfAnimation> animations;
     private final List<String> animationNames;
+    private final Map<String, GltfAnimation> animationsByName = new HashMap<>();
+    private final int poseLimit;
+    private GltfPoseWorkspace workspace;
+    private GltfRenderOptions lastOptions;
+    private long lastRevision;
+    private GltfRenderState lastState;
     private Map<String, GltfAnimationClip> animationClips;
     private GltfAnimationMixer mixer;
     private final List<String> sceneNames;
     private final List<String> nodeNames;
+    private final Map<String, Integer> nodesByName = new HashMap<>();
     private final List<GltfSkin> skins;
     private final Map<String, GltfRenderState> staticRenderStates = new HashMap<>();
     private final Map<PoseKey, GltfRenderState> recentRenderStates = new LinkedHashMap<>(16, 0.75F, true);
@@ -51,6 +64,13 @@ public final class GltfModel implements AutoCloseable {
     private final boolean hasTransmission;
     private final boolean hasDeformation;
     private BitSet jointNodes;
+    private List<GltfPrimitive> parts;
+    private List<GltfPartMerger.Joints> partJoints = List.of();
+    private final BitSet movable = new BitSet();
+    private final BitSet edited = new BitSet();
+    private long editedFrame = -1;
+    private Thread owner;
+    private final List<String> lostImages = new java.util.ArrayList<>();
 
     public GltfModel(ResourceLocation location, List<GltfPrimitive> primitives,
                      Map<ResourceLocation, GltfEmbeddedTexture> embeddedTextures, List<GltfNode> nodes,
@@ -80,20 +100,21 @@ public final class GltfModel implements AutoCloseable {
                 restTransforms[index] = node.parent() < 0 ? local : restTransforms[node.parent()].mul(local, local);
             }
         }
-        // glTF ignores the node of a skinned mesh, so a scale of zero there must not hide the mesh.
-        var parents = new BitSet(nodes.size());
-        for (GltfNode node : nodes) if (node.parent() >= 0) parents.set(node.parent());
-        skinnedLeaves = java.util.stream.IntStream.range(0, nodes.size()).filter(index -> nodes.get(index).skin() >= 0 && !parents.get(index)).toArray();
-        restoreCollapsed(restTransforms);
         this.restTransforms = restTransforms;
+        for (GltfAnimation animation : animations) for (GltfAnimation.Channel channel : animation.channels()) {
+            if (channel.path() != GltfAnimation.Path.WEIGHTS) movable.set(channel.node());
+        }
         this.scenes = List.copyOf(scenes);
         this.sceneMembership = new BitSet[scenes.size()];
         this.defaultScene = defaultScene;
         this.animations = List.copyOf(animations);
         this.skins = List.copyOf(skins);
         this.animationNames = this.animations.stream().map(GltfAnimation::name).toList();
+        for (GltfAnimation animation : animations) animationsByName.putIfAbsent(animation.name(), animation);
+        poseLimit = Math.max(MIN_POSES, Math.min(MAX_POSES, MAX_POSE_NODES / Math.max(1, nodes.size())));
         this.sceneNames = this.scenes.stream().map(GltfScene::name).toList();
         this.nodeNames = this.nodes.stream().map(GltfNode::name).toList();
+        for (int node = 0; node < nodes.size(); node++) nodesByName.putIfAbsent(nodeNames.get(node), node);
         this.hasBlendedPrimitives = primitives.stream()
                 .anyMatch(primitive -> primitive.material().alphaMode() == GltfMaterial.AlphaMode.BLEND);
         this.hasTransmission = primitives.stream().anyMatch(primitive -> primitive.material().transmissive());
@@ -115,9 +136,13 @@ public final class GltfModel implements AutoCloseable {
                 : materials.select(this, primitives, options.appearance()).primitives();
     }
 
+    private GltfAppearance untinted(GltfRenderOptions options) {
+        return options.appearance() == GltfAppearance.DEFAULT ? GltfAppearance.DEFAULT : materials.separateTint(options.appearance()).untinted();
+    }
+
     boolean hasBlendedPrimitives(GltfRenderOptions options) {
-        return options.appearance() == GltfAppearance.DEFAULT ? hasBlendedPrimitives
-                : materials.select(this, primitives, options.appearance()).blended();
+        var look = untinted(options);
+        return look == GltfAppearance.DEFAULT ? hasBlendedPrimitives : materials.select(this, primitives, look).blended();
     }
 
     public List<String> materialNames() {
@@ -170,7 +195,6 @@ public final class GltfModel implements AutoCloseable {
         return sceneNames.get(defaultScene);
     }
 
-    /** A defensive copy in model space, before the outer render transform. Hidden and off-scene nodes have no socket. */
     public Optional<Matrix4f> nodeTransform(int node, GltfRenderOptions options) {
         if (node < 0 || node >= nodes.size()) return Optional.empty();
         GltfRenderState state = renderState(options);
@@ -178,7 +202,8 @@ public final class GltfModel implements AutoCloseable {
     }
 
     public Optional<Matrix4f> nodeTransform(String name, GltfRenderOptions options) {
-        return nodeTransform(nodeNames.indexOf(name), options);
+        Integer node = nodesByName.get(name);
+        return node == null ? Optional.empty() : nodeTransform(node, options);
     }
 
     public List<String> nodeNames() {
@@ -186,16 +211,29 @@ public final class GltfModel implements AutoCloseable {
     }
 
     GltfRenderState renderState(GltfRenderOptions options) {
-        return renderState(options.animation(), options.animationTimeSeconds(), options.scene(),
+        boolean shared = !calledFromOutside();
+        if (shared && editedFrame >= 0 && editedFrame != GltfFrame.index()
+                && me.danialisntcool.gltfapi.client.GltfClientConfig.MERGE_PARTS.get()) joinAgain();
+        long revision = options.nodeRotationOffsets().revision();
+        if (shared && options == lastOptions && revision == lastRevision) {
+            lastState.frame = GltfFrame.index();
+            GltfRenderMetrics.poseHit();
+            return lastState;
+        }
+        GltfRenderState state = renderState(options.animation(), options.animationTimeSeconds(), options.scene(),
                 options.nodeRotationOffsets(), options.animationPose(), options.nodes());
+        if (shared) {
+            lastOptions = options;
+            lastRevision = revision;
+            lastState = state;
+        }
+        return state;
     }
 
     GltfRenderState renderState(String animationName, float animationTime, String sceneName,
                                 GltfNodeRotationOffsets rotationOffsets) {
         return renderState(animationName, animationTime, sceneName, rotationOffsets, null, GltfNodeOverrides.NONE);
     }
-
-    private Thread owner;
 
     // Server logic in single-player may ask for bounds or sockets. Such calls must not touch the render caches.
     private boolean calledFromOutside() {
@@ -216,7 +254,7 @@ public final class GltfModel implements AutoCloseable {
         }
         if (calledFromOutside()) {
             return calculateRenderState(animationName, animationTime, sceneName, rotationOffsets, layers, edits,
-                    layers == null ? null : new GltfAnimationMixer(animations, nodes, nodeOrder, this));
+                    layers == null ? null : new GltfAnimationMixer(animations, nodes, nodeOrder, this), new GltfPoseWorkspace(nodes));
         }
         if (animationName == null && layers == null && edits.isEmpty() && rotationOffsets.isEmpty()) {
             GltfRenderState cached = staticRenderStates.get(sceneName);
@@ -224,7 +262,7 @@ public final class GltfModel implements AutoCloseable {
                 GltfRenderMetrics.poseHit();
                 return cached;
             }
-            GltfRenderState state = calculateRenderState(null, 0.0F, sceneName, rotationOffsets, null, GltfNodeOverrides.NONE, null);
+            GltfRenderState state = calculateRenderState(null, 0.0F, sceneName, rotationOffsets, null, GltfNodeOverrides.NONE, null, null);
             staticRenderStates.put(sceneName, state);
             return state;
         }
@@ -238,17 +276,15 @@ public final class GltfModel implements AutoCloseable {
             return cached;
         }
         if (layers != null && mixer == null) mixer = new GltfAnimationMixer(animations, nodes, nodeOrder, this);
-        GltfRenderState state = calculateRenderState(animationName, animationTime, sceneName, rotationOffsets, layers, edits, mixer);
+        if (workspace == null) workspace = new GltfPoseWorkspace(nodes);
+        GltfRenderState state = calculateRenderState(animationName, animationTime, sceneName, rotationOffsets, layers, edits, mixer, workspace);
         state.frame = frame;
         recentRenderStates.put(key, state);
-        // A crowd needs every pose again in the next pass of this frame, so only older poses leave early.
         var oldest = recentRenderStates.values().iterator();
         while (recentRenderStates.size() > Math.max(1, ModMetadata.POSE_CACHE_ENTRIES)
-                && (oldest.next().frame < frame || recentRenderStates.size() > MAX_POSES)) oldest.remove();
+                && (oldest.next().frame < frame - 1 || recentRenderStates.size() > poseLimit)) oldest.remove();
         return state;
     }
-
-    private static final int MAX_POSES = 256;
 
     private record PoseKey(String animation, int time, String scene,
                            GltfNodeRotationOffsets rotations, GltfAnimationPose layers, GltfNodeOverrides edits) {
@@ -256,37 +292,32 @@ public final class GltfModel implements AutoCloseable {
 
     private GltfRenderState calculateRenderState(String animationName, float animationTime, String sceneName,
                                                  GltfNodeRotationOffsets rotationOffsets, GltfAnimationPose layers, GltfNodeOverrides edits,
-                                                 GltfAnimationMixer mixer) {
+                                                 GltfAnimationMixer mixer, GltfPoseWorkspace poses) {
         BitSet visible = sceneMembership(sceneName == null ? defaultScene : sceneNames.indexOf(sceneName));
         boolean customized = !edits.isEmpty();
         BitSet hiddenTrees = null;
         if (customized) visible = (BitSet) visible.clone();
-        GltfNode.NodePose[] poses = new GltfNode.NodePose[nodes.size()];
+        boolean moving = layers != null || animationName != null;
+        if (moving) poses.begin();
         if (layers != null) {
             mixer.apply(layers, poses);
         } else if (animationName != null) {
-            int index = animationNames.indexOf(animationName);
-            if (index < 0) {
-                missing("animation", animationName);
-            } else {
-                GltfAnimation animation = animations.get(index);
-                for (GltfAnimation.Channel channel : animation.channels()) {
-                    int target = channel.node();
-                    if (poses[target] == null) poses[target] = nodes.get(target).pose();
-                }
-                animation.apply(animationTime, poses);
-            }
+            GltfAnimation animation = animationsByName.get(animationName);
+            if (animation == null) missing("animation", animationName);
+            else animation.apply(animationTime, poses);
         }
         Matrix4f[] transforms = restTransforms.clone();
-        float[][] morphWeights = new float[poses.length][];
+        float[][] morphWeights = new float[nodes.size()][];
         Quaternionf rotationOffset = rotationOffsets.isEmpty() ? null : new Quaternionf();
+        boolean loose = false;
         for (int index : nodeOrder) {
             GltfNode node = nodes.get(index);
-            GltfNode.NodePose pose = poses[index];
-            morphWeights[index] = pose == null ? node.weights() : pose.weights();
+            GltfNode.NodePose pose = moving ? poses.moved(index) : null;
+            morphWeights[index] = pose == null ? node.weights() : pose.weights().length == 0 ? NO_WEIGHTS : pose.weights().clone();
             boolean hasOffset = rotationOffset != null && rotationOffsets.resolve(index, node.name(), rotationOffset);
             int parent = node.parent();
             GltfNodeOverrides.Edit edit = customized ? edits.resolve(index, node.name()) : null;
+            if (hasOffset || edit != null) loose |= noticeEdit(index);
             if (customized) {
                 boolean inherited = parent >= 0 && hiddenTrees != null && hiddenTrees.get(parent);
                 if (inherited || edit != null && edit.visibility() == GltfNodeOverrides.Visibility.HIDDEN_TREE) {
@@ -306,12 +337,113 @@ public final class GltfModel implements AutoCloseable {
             }
             transforms[index] = parent < 0 ? local : transforms[parent].mul(local, local);
         }
-        restoreCollapsed(transforms);
-        return new GltfRenderState(transforms, visible, morphWeights);
+        GltfRenderState state = new GltfRenderState(transforms, visible, morphWeights);
+        state.loose = loose;
+        return state;
     }
 
-    private void restoreCollapsed(Matrix4f[] transforms) {
-        for (int index : skinnedLeaves) if (transforms[index].determinant3x3() == 0) transforms[index] = new Matrix4f();
+    private boolean noticeEdit(int node) {
+        if (parts == null || calledFromOutside()) return true;
+        if (!edited.get(node)) {
+            edited.set(node);
+            movable.set(node);
+            editedFrame = GltfFrame.index();
+        }
+        return editedFrame >= 0;
+    }
+
+    static Matrix4f place(GltfPrimitive primitive, GltfRenderState state) {
+        return primitive.placeNode() >= 0 ? state.transforms()[primitive.placeNode()] : IDENTITY;
+    }
+
+    void joinParts() {
+        var joined = GltfPartMerger.merge(primitives, nodes, restTransforms, scenes, movable, edited, materials, skins.size());
+        parts = joined.parts();
+        partJoints = joined.joints();
+    }
+
+    List<GltfPrimitive> parts(GltfRenderOptions options, GltfRenderState state) {
+        return parts(options, state, options.appearance());
+    }
+
+    List<GltfPrimitive> untintedParts(GltfRenderOptions options, GltfRenderState state) {
+        return parts(options, state, copyTint(options) == 0 ? options.appearance() : untinted(options));
+    }
+
+    // Zero when the copies of this look have no colour of their own. Sorted and refracting parts keep separate materials.
+    int copyTint(GltfRenderOptions options) {
+        if (options.appearance() == GltfAppearance.DEFAULT) return 0;
+        int tint = materials.separateTint(options.appearance()).tint();
+        return tint == 0 || hasBlendedPrimitives(options) || hasTransmission(options) ? 0 : tint;
+    }
+
+    private List<GltfPrimitive> primitives(GltfAppearance appearance) {
+        return appearance == GltfAppearance.DEFAULT ? primitives : materials.select(this, primitives, appearance).primitives();
+    }
+
+    private List<GltfPrimitive> parts(GltfRenderOptions options, GltfRenderState state, GltfAppearance appearance) {
+        if (parts == null || !me.danialisntcool.gltfapi.client.GltfClientConfig.MERGE_PARTS.get()) return primitives(appearance);
+        if (state.joined == 0) state.joined = joins(state) ? JOINED : SEPARATE;
+        if (state.joined == SEPARATE) return primitives(appearance);
+        if (appearance == GltfAppearance.DEFAULT) return parts;
+        var selected = materials.select(this, parts, appearance, true);
+        return selected.seeThroughParts() ? primitives(appearance) : selected.primitives();
+    }
+
+    List<GltfPrimitive> joinedParts() {
+        return parts;
+    }
+
+    private void joinAgain() {
+        editedFrame = -1;
+        var before = new java.util.HashSet<>(parts);
+        primitives.forEach(before::remove);
+        before.forEach(GltfPrimitive::close);
+        materials.clear();
+        staticRenderStates.clear();
+        recentRenderStates.clear();
+        lastOptions = null;
+        lastState = null;
+        joinParts();
+        if (owner != null) uploadParts();
+    }
+
+    private void uploadParts() {
+        var whole = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<GltfPrimitive, Boolean>());
+        for (GltfPrimitive part : parts) whole.add(part.geometryOwner());
+        for (GltfPrimitive primitive : primitives) if (!whole.contains(primitive.geometryOwner())) primitive.uploadLater();
+        for (GltfPrimitive part : whole) if (!part.uploaded()) part.upload();
+    }
+
+    private boolean joins(GltfRenderState state) {
+        if (state.loose) return false;
+        for (var joints : partJoints) {
+            for (int node : joints.nodes()) {
+                if ((node >= 0 && state.transforms()[node].determinant3x3() < 0) != joints.mirrored()) return false;
+            }
+        }
+        return true;
+    }
+
+    List<GltfPrimitive> boundedParts(GltfRenderState state) {
+        if (parts == null || calledFromOutside()) return primitives;
+        if (state.joined == 0) state.joined = joins(state) ? JOINED : SEPARATE;
+        return state.joined == JOINED ? parts : primitives;
+    }
+
+    boolean visible(GltfPrimitive primitive, GltfRenderState state) {
+        if (!primitive.singleJoint()) return state.visibleNodes().get(primitive.nodeIndex());
+        for (int node : partJoints.get(primitive.skinIndex() - skins.size()).shown()) if (state.visibleNodes().get(node)) return true;
+        return false;
+    }
+
+    private float[] partMatrices(GltfPartMerger.Joints joints, GltfRenderState state) {
+        float[] result = new float[joints.nodes().length * 16];
+        for (int slot = 0; slot < joints.nodes().length; slot++) {
+            int node = joints.nodes()[slot];
+            (!state.visibleNodes().get(joints.shown()[slot]) ? HIDDEN : node < 0 ? IDENTITY : state.transforms()[node]).get(result, slot * 16);
+        }
+        return result;
     }
 
     BitSet defaultSceneMembership() {
@@ -338,15 +470,19 @@ public final class GltfModel implements AutoCloseable {
     }
 
     float[] skinMatrices(GltfPrimitive primitive, GltfRenderState state) {
-        int nodeIndex = primitive.nodeIndex();
         int skinIndex = primitive.skinIndex();
-        long nodeAndSkin = ((long) nodeIndex << 32) | Integer.toUnsignedLong(skinIndex);
+        long nodeAndSkin = ((long) primitive.placeNode() << 32) | Integer.toUnsignedLong(skinIndex);
         float[] cached = state.cachedSkinMatrices(nodeAndSkin);
         if (cached != null) {
             return cached;
         }
+        if (skinIndex >= skins.size()) {
+            float[] placed = partMatrices(partJoints.get(skinIndex - skins.size()), state);
+            state.cacheSkinMatrices(nodeAndSkin, placed);
+            return placed;
+        }
         GltfSkin skin = skins.get(skinIndex);
-        Matrix4f inverseMeshTransform = new Matrix4f(state.transforms()[nodeIndex]).invert();
+        Matrix4f inverseMeshTransform = primitive.placeNode() >= 0 ? new Matrix4f(place(primitive, state)).invert() : IDENTITY;
         float[] result = new float[skin.joints().length * 16];
         Matrix4f matrix = new Matrix4f();
         for (int jointIndex = 0; jointIndex < skin.joints().length; jointIndex++) {
@@ -375,12 +511,13 @@ public final class GltfModel implements AutoCloseable {
     }
 
     boolean hasTransmission(GltfRenderOptions options) {
-        return options.appearance() == GltfAppearance.DEFAULT ? hasTransmission
-                : materials.select(this, primitives, options.appearance()).transmissive();
+        var look = untinted(options);
+        return look == GltfAppearance.DEFAULT ? hasTransmission : materials.select(this, primitives, look).transmissive();
     }
 
     boolean mirrored(GltfPrimitive primitive, GltfRenderState state, Matrix4f transform) {
         if (primitive.skinIndex() < 0) return transform.determinant3x3() < 0;
+        if (primitive.singleJoint()) return partJoints.get(primitive.skinIndex() - skins.size()).mirrored();
         int root = skins.get(primitive.skinIndex()).root();
         return root >= 0 && state.transforms()[root].determinant3x3() < 0;
     }
@@ -394,13 +531,10 @@ public final class GltfModel implements AutoCloseable {
         return embeddedTextures;
     }
 
-    private final List<String> lostImages = new java.util.ArrayList<>();
-
     List<String> lostImages() {
         return lostImages;
     }
 
-    // The value that changes the look least when an image cannot be used. Null asks for the missing-texture checkerboard.
     Integer neutralTexel(ResourceLocation id) {
         for (GltfMaterial material : materials.available()) {
             if (uses(material.baseColorTexture(), id)) return null;
@@ -453,9 +587,8 @@ public final class GltfModel implements AutoCloseable {
 
     long uploadedBytes() {
         long bytes = 0;
-        for (GltfPrimitive primitive : primitives) {
-            bytes += primitive.uploadedBytes();
-        }
+        for (GltfPrimitive primitive : primitives) bytes += primitive.uploadedBytes();
+        if (parts != null) for (GltfPrimitive part : parts) if (part.joined()) bytes += part.uploadedBytes();
         return bytes;
     }
 
@@ -470,8 +603,9 @@ public final class GltfModel implements AutoCloseable {
     void upload() {
         owner = Thread.currentThread();
         requiresCpuDeformation = false;
+        if (parts == null) for (GltfPrimitive primitive : primitives) primitive.upload();
+        else uploadParts();
         for (GltfPrimitive primitive : primitives) {
-            primitive.upload();
             if (primitive.morphTargetCount() > 0 && primitive.morphTexture() == 0) requiresCpuDeformation = true;
         }
     }
@@ -481,9 +615,12 @@ public final class GltfModel implements AutoCloseable {
         for (GltfPrimitive primitive : primitives) {
             primitive.close();
         }
+        if (parts != null) parts.forEach(GltfPrimitive::close);
         materials.clear();
         staticRenderStates.clear();
         recentRenderStates.clear();
+        lastOptions = null;
+        lastState = null;
     }
 
     private GltfModelStatistics calculateStatistics() {
@@ -498,7 +635,7 @@ public final class GltfModel implements AutoCloseable {
         boolean anything = primitives.stream().anyMatch(primitive -> rest.visibleNodes().get(primitive.nodeIndex()));
         for (GltfPrimitive primitive : primitives) {
             float[] positions = primitive.positions();
-            Matrix4f transform = primitive.skinIndex() < 0 ? primitive.transform() : restTransforms[primitive.nodeIndex()];
+            Matrix4f transform = primitive.skinIndex() < 0 ? primitive.transform() : place(primitive, rest);
             vertices += positions.length / 3;
             triangles += primitive.indices().length / 3;
             long vertexSize = (primitive.skinIndex() >= 0 ? 68L : 36L)
@@ -509,7 +646,6 @@ public final class GltfModel implements AutoCloseable {
                         + (long) primitive.indices().length * Integer.BYTES;
             }
             if (positions.length == 0 || anything && !rest.visibleNodes().get(primitive.nodeIndex())) continue;
-            // The mesh node does not move a skinned mesh, only its joints do.
             boolean deformed = primitive.deforms();
             if (deformed) positions = GltfRenderer.deformGeometry(primitive,
                     primitive.skinIndex() < 0 ? null : skinMatrices(primitive, rest), rest.morphWeights()[primitive.nodeIndex()]).positions();

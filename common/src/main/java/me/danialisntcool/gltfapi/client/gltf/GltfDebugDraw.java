@@ -48,7 +48,6 @@ final class GltfDebugDraw {
         unavailable = false;
     }
 
-    // Channel 0 draws every triangle in the flat color.
     static boolean mesh(GltfModel model, GltfRenderOptions options, Matrix4f modelView, GltfChannel channel, GltfMaterial only,
                         int color, boolean wireframe) {
         GltfExtendedShader shader = channelShader();
@@ -66,8 +65,7 @@ final class GltfDebugDraw {
                 if (!state.visibleNodes().get(primitive.nodeIndex())) continue;
                 boolean shown = channel != null && (only == null || only.equals(primitive.material()));
                 for (Matrix4f instance : primitive.instances()) {
-                    // Moves the lines off the surface. A polygon offset grows with the slope and would show them through walls.
-                    pose.scaling(wireframe ? 0.998F : 1).mul(modelView).mul(state.transforms()[primitive.nodeIndex()]).mul(instance);
+                    pose.scaling(wireframe ? 0.998F : 1).mul(modelView).mul(GltfModel.place(primitive, state)).mul(instance);
                     GltfRenderer.configureNativeShader(primitive, LightTexture.FULL_BRIGHT, OverlayTexture.NO_OVERLAY, shader);
                     shader.getUniform("NormalMat").set(new Matrix3f(pose).invert().transpose());
                     shader.getUniform("Channel").set(shown ? channel.ordinal() : 0);

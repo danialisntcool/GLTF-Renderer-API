@@ -19,6 +19,8 @@ final class GltfRenderState {
     long frame;
     GltfBounds bounds;
     private float[] box;
+    boolean loose;
+    byte joined;
 
     GltfRenderState(Matrix4f[] transforms, BitSet visibleNodes, float[][] morphWeights) {
         this.transforms = transforms;

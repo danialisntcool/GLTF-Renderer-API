@@ -35,6 +35,8 @@ public abstract class GltfParticle extends Particle {
 
     @Override
     public final void render(VertexConsumer ignored, Camera camera, float partialTick) {
+        var frustum = Platform.particleFrustum();
+        if (frustum != null && !frustum.isVisible(getRenderBoundingBox(partialTick))) return;
         Vec3 cameraPosition = camera.getPosition();
         double renderX = Mth.lerp(partialTick, xo, x) - cameraPosition.x;
         double renderY = Mth.lerp(partialTick, yo, y) - cameraPosition.y;
@@ -57,7 +59,6 @@ public abstract class GltfParticle extends Particle {
         return ParticleRenderType.CUSTOM;
     }
 
-    // Forge asks this, NeoForge asks for the box below. The vanilla box is far smaller than most models.
     public boolean shouldCull() {
         return false;
     }

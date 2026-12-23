@@ -21,7 +21,6 @@ public final class GltfGpuTiming {
 
     private static int users;
 
-    // The profiler and the live statistics can measure at the same time. Each compares two snapshots.
     public static void start() {
         users++;
         supported = GL.getCapabilities().OpenGL33 || GL.getCapabilities().GL_ARB_timer_query;
@@ -103,7 +102,6 @@ public final class GltfGpuTiming {
             return new Snapshot(supported, nanos - before.nanos, samples - before.samples, pending, dropped - before.dropped);
         }
 
-        // Draws without a free timer are assumed to cost as much as the measured ones.
         public double estimatedNanos() {
             return samples <= 0 ? 0 : (double) nanos / samples * (samples + dropped);
         }

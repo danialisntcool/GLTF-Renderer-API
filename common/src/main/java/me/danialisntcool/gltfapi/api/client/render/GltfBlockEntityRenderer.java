@@ -22,7 +22,6 @@ public abstract class GltfBlockEntityRenderer<T extends BlockEntity> implements 
         return model;
     }
 
-    // Keep one selector per block entity. Null draws the model above at every distance.
     protected GltfScreenLod.Selector levelOfDetail(T blockEntity) {
         return null;
     }
@@ -33,11 +32,31 @@ public abstract class GltfBlockEntityRenderer<T extends BlockEntity> implements 
     @Override
     public void render(T blockEntity, float partialTick, PoseStack poseStack, MultiBufferSource buffers,
                        int packedLight, int packedOverlay) {
-        var context = new GltfRenderContext(poseStack, buffers, packedLight, packedOverlay, renderOptions(blockEntity, partialTick));
+        var context = new GltfRenderContext(poseStack, buffers, packedLight, packedOverlay, frameOptions(blockEntity, partialTick));
         var levels = levelOfDetail(blockEntity);
         if (levels == null) GltfApi.submit(model(blockEntity), context);
         else GltfApi.renderLod(levels, context);
         renderExtras(blockEntity, context);
+    }
+
+    private long lastFrame = -1;
+    private net.minecraft.core.BlockPos lastPosition;
+    private int lastIdentity;
+    private float lastPartialTick;
+    private GltfRenderOptions lastOptions;
+
+    // Minecraft asks for the bounds before it draws, and the pose is the same.
+    private GltfRenderOptions frameOptions(T blockEntity, float partialTick) {
+        long frame = me.danialisntcool.gltfapi.client.gltf.GltfFrame.index();
+        if (frame != lastFrame || partialTick != lastPartialTick || System.identityHashCode(blockEntity) != lastIdentity
+                || !blockEntity.getBlockPos().equals(lastPosition)) {
+            lastOptions = renderOptions(blockEntity, partialTick);
+            lastFrame = frame;
+            lastPartialTick = partialTick;
+            lastIdentity = System.identityHashCode(blockEntity);
+            lastPosition = blockEntity.getBlockPos();
+        }
+        return lastOptions;
     }
 
     protected GltfRenderOptions renderOptions(T blockEntity, float partialTick) {
@@ -45,14 +64,13 @@ public abstract class GltfBlockEntityRenderer<T extends BlockEntity> implements 
     }
 
     public net.minecraft.world.phys.AABB renderBounds(T blockEntity, float partialTick) {
-        GltfRenderOptions options = renderOptions(blockEntity, partialTick);
+        GltfRenderOptions options = frameOptions(blockEntity, partialTick);
         var position = blockEntity.getBlockPos();
         return GltfApi.bounds(model(blockEntity), options)
                 .map(bounds -> bounds.transformed(options.transformationMatrix()).move(position))
                 .orElseGet(() -> new net.minecraft.world.phys.AABB(position));
     }
 
-    // NeoForge asks the renderer for this box. On Forge the block entity has to supply it.
     public net.minecraft.world.phys.AABB getRenderBoundingBox(T blockEntity) {
         return renderBounds(blockEntity, Platform.partialTick());
     }

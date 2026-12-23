@@ -186,12 +186,19 @@ class GltfValidatorTest {
         animated.extra("\"animations\":[{\"samplers\":[{\"input\":" + times + ",\"output\":" + moves
                 + "}],\"channels\":[{\"sampler\":0,\"target\":{\"path\":\"translation\"}}]}]");
         var report = check(animated, root -> {});
-        expect(report, Severity.ERROR, "/animations/0/samplers/0/input");
+        expect(report, Severity.WARNING, "/animations/0/samplers/0/input");
         expect(report, Severity.WARNING, "/animations/0/channels/0/target");
+        assertTrue(report.loads());
+        var backwards = fixture();
+        times = backwards.accessor(5126, "SCALAR", 0, 1, 1, 0.5F);
+        moves = backwards.accessor(5126, "VEC3", 0, 0, 0, 1, 0, 0, 2, 0, 0, 3, 0, 0);
+        backwards.extra("\"animations\":[{\"samplers\":[{\"input\":" + times + ",\"output\":" + moves
+                + "}],\"channels\":[{\"sampler\":0,\"target\":{\"node\":0,\"path\":\"translation\"}}]}]");
+        expect(check(backwards, root -> {}), Severity.ERROR, "/animations/0/samplers/0/input");
         expect(check(root -> {
             item(root, "nodes", 0).addProperty("skin", 0);
             root.add("skins", JsonParser.parseString("[{\"joints\":[0]}]"));
-        }), Severity.ERROR, "/meshes/0/primitives/0/attributes");
+        }), Severity.WARNING, "/meshes/0/primitives/0/attributes");
         report = check(root -> root.add("nodes", JsonParser.parseString("[{\"children\":[1]},{\"children\":[0]}]")));
         assertTrue(report.text().contains("its own ancestor"), report::text);
     }

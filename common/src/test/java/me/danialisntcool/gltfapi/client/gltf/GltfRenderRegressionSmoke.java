@@ -99,7 +99,7 @@ public final class GltfRenderRegressionSmoke {
             if (Math.abs(pbr - 0.485f) > 0.01f || Math.abs(encoded - pbr) > 0.01f)
                 results.add("PBR " + pbr + " vs compatible " + encoded);
             var sprite = (net.minecraft.client.renderer.texture.TextureAtlasSprite) unsafe().allocateInstance(net.minecraft.client.renderer.texture.TextureAtlasSprite.class);
-            var quads = GltfUnbakedGeometry.collect(sprite, false,
+            var quads = GltfUnbakedGeometry.collect(sprite, false, java.util.Map.of(),
                     output -> GltfBakedGeometry.bake(model("gray.gltf").location(), primitive, new Matrix4f(), false, sprite, output));
             float bakedRed = (quads.get(0).getVertices()[3] & 255) / 255f;
             if (Math.abs(bakedRed - pbr) > 0.01f) results.add("Baked color " + bakedRed);

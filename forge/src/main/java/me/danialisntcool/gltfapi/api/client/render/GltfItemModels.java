@@ -42,7 +42,6 @@ public final class GltfItemModels {
         apply(event.getModels());
     }
 
-    // Client setup runs beside the first bake, so an entry can appear too late for this one.
     static void apply(Map<ResourceLocation, BakedModel> models) {
         baked = true;
         REPLACEMENTS.forEach((item, replacement) -> {

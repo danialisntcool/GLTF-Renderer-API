@@ -15,9 +15,11 @@ public final class GltfClientConfig {
     public static final ${config_class}.IntValue TEXTURE_IDLE_SECONDS;
     public static final ${config_class}.BooleanValue ICON_CACHE;
     public static final ${config_class}.BooleanValue WORLD_BATCHING;
+    public static final ${config_class}.BooleanValue MERGE_PARTS;
     public static final ${config_class}.DoubleValue MODEL_RENDER_DISTANCE;
     public static final ${config_class}.BooleanValue SHADER_GEOMETRY_CACHE;
     public static final ${config_class}.BooleanValue GPU_DEFORMATION;
+    public static final ${config_class}.BooleanValue PACK_INSTANCING;
     public static final ${config_class}.BooleanValue ADAPTIVE_ANIMATION;
     public static final ${config_class}.EnumValue<ShaderMaterialFormat> SHADER_MATERIAL_FORMAT;
     public static final ${config_class}.EnumValue<TransmissionQuality> TRANSMISSION_QUALITY;
@@ -37,12 +39,14 @@ public final class GltfClientConfig {
         ICON_CACHE = builder.comment("Keep pictures of static inventory items instead of drawing their models every frame.")
                 .define("inventoryIconCache", true);
         WORLD_BATCHING = builder.comment("Draw equal models in the world together.").define("worldBatching", true);
+        MERGE_PARTS = builder.comment("Draw the parts of a model that share a material as one mesh.").define("mergeParts", true);
         MODEL_RENDER_DISTANCE = builder.comment("Range in blocks for models drawn through the world queue. 0 means no limit.")
                 .defineInRange("modelRenderDistance", 0.0, 0.0, 4096.0);
         SHADER_GEOMETRY_CACHE = builder.comment("Keep model geometry in GPU memory while a shader pack is active.")
                 .define("shaderGeometryCache", true);
         GPU_DEFORMATION = builder.comment("Use compute shaders for compatible cached shader-pack geometry on OpenGL 4.3+.")
                 .define("gpuDeformation", true);
+        PACK_INSTANCING = builder.comment("Draw equal models together while a shader pack is active. Needs shaderGeometryCache.").define("shaderPackInstancing", true);
         ADAPTIVE_ANIMATION = builder.comment("Reduce animation sampling for small on-screen entities using the default renderer.")
                 .define("adaptiveAnimation", false);
         SHADER_MATERIAL_FORMAT = builder.comment("Layout of the normal and specular maps handed to shader packs.",

@@ -17,7 +17,6 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
 
-// Sends only uniforms and textures that changed. Vanilla sends all of them for every draw and unbinds them again.
 public class GltfModelShader extends ShaderInstance {
     private static final int UNITS = 12;
     private static final int INSTANCE_UNIT = 8;
@@ -96,7 +95,6 @@ public class GltfModelShader extends ShaderInstance {
         for (int unit = 0; unit < UNITS; unit++) {
             if ((units & 1 << unit) == 0) continue;
             int texture = RenderSystem.getShaderTexture(unit);
-            // Zero marks a map this material does not have. Its sampler is never read.
             if (texture == 0 || BOUND[unit] == texture) continue;
             GltfNativeState.beforeBind(unit);
             GlStateManager._bindTexture(texture);
@@ -132,7 +130,6 @@ public class GltfModelShader extends ShaderInstance {
             super.clear();
             return;
         }
-        // An open GltfNativeState restores the program and the textures once for all draws inside it.
         if (GltfNativeState.scope() == 0) GlStateManager._glUseProgram(0);
     }
 }

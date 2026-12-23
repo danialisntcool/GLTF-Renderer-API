@@ -13,16 +13,16 @@ A glTF 2.0 renderer for Minecraft mods, by Uncool Labs. Load animated entities, 
 
 ## Files
 
-- `GLTFRA-ML-V2.0.0R.jar` is the mod. The same file works on both versions. Install it in `mods/` and remove the old file.
-- `GLTFRA-FORGE-1.20.1-V2.0.0R.jar` and `GLTFRA-NEOFORGE-1.21.1-V2.0.0R.jar` are for compiling mods against the library.
+- `GLTFRA-ML-V2.1.0R.jar` is the mod. The same file works on both versions. Install it in `mods/` and remove the old file.
+- `GLTFRA-FORGE-1.20.1-V2.1.0R.jar` and `GLTFRA-NEOFORGE-1.21.1-V2.1.0R.jar` are for compiling mods against the library.
 
-If a server uses the library, every player needs it. Clients with the library can also join servers without it. Use matching game versions and loaders. The library accepts other 2.0.x versions.
+If a server uses the library, every player needs it. Clients with the library can also join servers without it. The two sides need the same Minecraft version and loader, but their library versions can differ.
 
-Version 2.0.0 fixes the missing LWJGL module that could stop a Forge 1.20.1 dedicated server with 1.1.0. The demo mob, spawn egg and block remain available.
+Embeddium, Oculus, Sodium and Iris are supported. The [documentation](https://danialisntcool.github.io/GLTF-Renderer-API/#pipeline) lists the versions that were tested. The mod also contains a demo mob, its spawn egg and a block.
 
 ## Quick start for developers
 
-Download the developer JAR for your version from the [2.0.0 release](https://github.com/danialisntcool/GLTF-Renderer-API/releases/tag/v2.0.0) into your project's `libs/` directory.
+Download the developer JAR for your version from the [2.1.0 release](https://github.com/danialisntcool/GLTF-Renderer-API/releases/tag/v2.1.0) into your project's `libs/` directory.
 
 **Forge 1.20.1**
 
@@ -32,7 +32,7 @@ repositories {
 }
 
 dependencies {
-    implementation fg.deobf("local:GLTFRA-FORGE-1.20.1:V2.0.0R")
+    implementation fg.deobf("local:GLTFRA-FORGE-1.20.1:V2.1.0R")
 }
 ```
 
@@ -40,7 +40,7 @@ dependencies {
 
 ```gradle
 dependencies {
-    implementation files("libs/GLTFRA-NEOFORGE-1.21.1-V2.0.0R.jar")
+    implementation files("libs/GLTFRA-NEOFORGE-1.21.1-V2.1.0R.jar")
 }
 ```
 
@@ -76,12 +76,12 @@ The GPU tests open a hidden window and need OpenGL 3.2. Add `-Pgltf_compute=true
 The packaged test starts the real game with the release JAR. It needs Python 3.12 and `minecraft-launcher-lib==8.0`, and it installs Minecraft under `build/packaged-smoke`. On Linux, run it through `xvfb-run -a` with Mesa.
 
 ```sh
-python scripts/packaged-smoke.py --loader forge --jar build/release/GLTFRA-ML-V2.0.0R.jar
-python scripts/packaged-smoke.py --loader neoforge --jar build/release/GLTFRA-ML-V2.0.0R.jar
+python scripts/packaged-smoke.py --loader forge --jar build/release/GLTFRA-ML-V2.1.0R.jar
+python scripts/packaged-smoke.py --loader neoforge --jar build/release/GLTFRA-ML-V2.1.0R.jar
 ```
 
 Project code and documentation are licensed under the [MIT License](LICENSE.txt). The JAR files contain libraries under other licenses, listed in the [third-party notices](THIRD_PARTY_NOTICES.txt).
 
-[Discord](https://discord.gg/2bfE2Ku3He) · [Release notes](docs/releases/2.0.0.md)
+[Discord](https://discord.gg/2bfE2Ku3He) · [Release notes](docs/releases/2.1.0.md)
 
 <sub>Made with the help of OpenAI.</sub>

@@ -23,12 +23,9 @@ import org.joml.Matrix4f;
 import org.joml.Quaternionf;
 import org.joml.Vector3f;
 
-// Everything that differs between Minecraft versions. The forge project has a class with the same methods.
 public final class Platform {
     public static final String SHADER_MOD = "iris";
     public static final String SHADER_MOD_NAME = "Iris";
-    // Batching relies on details of Oculus. With Iris every model goes through the ordinary entity buffers.
-    public static final boolean BATCHES_WITH_SHADER_PACKS = false;
 
     private static final Matrix3f VIEW = new Matrix3f();
     private static final Vector3f LIGHT = new Vector3f();
@@ -61,7 +58,6 @@ public final class Platform {
         stack.mulPose(matrix);
     }
 
-    // The -Z axis points at the viewer, as on 1.20.1. Vanilla turned this around in 1.21.
     public static Quaternionf cameraRotation(Camera camera) {
         return new Quaternionf(camera.rotation()).rotateY((float) Math.PI);
     }
@@ -85,7 +81,6 @@ public final class Platform {
         return inverseView != null ? inverseView : VIEW.set(RenderSystem.getModelViewMatrix()).transpose();
     }
 
-    // For scenes with their own camera. Pass the result to restoreInverseView.
     public static Matrix3f replaceInverseView(Matrix3f value) {
         Matrix3f previous = inverseView;
         inverseView = value;
@@ -101,7 +96,6 @@ public final class Platform {
                 view.transformDirection((nether ? new Vector3f(-0.2F, -1, 0.7F) : new Vector3f(-0.2F, 1, 0.7F)).normalize()));
     }
 
-    // Vanilla lights are in the space of the pose. The mod's shaders light in view space.
     public static void prepareShader(ShaderInstance shader) {
         RenderSystem.setupShaderLights(shader);
         intoView(shader.LIGHT0_DIRECTION);
@@ -119,6 +113,13 @@ public final class Platform {
     public static boolean showsLeash(Entity entity, Frustum frustum) {
         Entity holder = entity instanceof Leashable leashed ? leashed.getLeashHolder() : null;
         return holder != null && frustum.isVisible(holder.getBoundingBoxForCulling());
+    }
+
+    public static void drawLeash(Entity entity, float partialTick, PoseStack stack, net.minecraft.client.renderer.MultiBufferSource buffers) {
+    }
+
+    public static Frustum particleFrustum() {
+        return null;
     }
 
     // After the level, vanilla has already removed the camera from the model-view matrix.

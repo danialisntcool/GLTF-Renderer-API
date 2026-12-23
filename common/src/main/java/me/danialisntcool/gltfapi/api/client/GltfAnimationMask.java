@@ -2,7 +2,6 @@ package me.danialisntcool.gltfapi.api.client;
 
 import java.util.Set;
 
-/** Selects local animation channels. Names match every node with that name. Empty sets select all nodes. */
 public record GltfAnimationMask(Set<String> names, Set<Integer> indices, boolean descendants) {
     public static final GltfAnimationMask ALL = new GltfAnimationMask(Set.of(), Set.of(), false);
 

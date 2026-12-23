@@ -12,7 +12,6 @@ import org.lwjgl.opengl.GL30;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 
-/** Staging texture. The caller keeps the decoded pixels alive until the final row is submitted. */
 final class GltfTextureUpload implements AutoCloseable {
     private static final int TARGET = GL11.GL_TEXTURE_2D;
     private final GltfTextureDecoder.Decoded data;

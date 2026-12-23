@@ -4,7 +4,6 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
 
-/** Overrides target the material selected by the variant. Indexed entries take precedence over names. */
 public record GltfAppearance(String variantName, int variantIndex, GltfMaterialOverride global,
                              Map<String, GltfMaterialOverride> named, Map<Integer, GltfMaterialOverride> indexed) {
     public static final GltfAppearance DEFAULT = new GltfAppearance(null, -1, GltfMaterialOverride.NONE, Map.of(), Map.of());
@@ -19,7 +18,6 @@ public record GltfAppearance(String variantName, int variantIndex, GltfMaterialO
         for (int index : indexed.keySet()) if (index < 0) throw new IllegalArgumentException("Negative material index");
     }
 
-    /** Texture objects supplied by callers can change without a resource reload. */
     public boolean usesExternalTextures() {
         if (external(global)) return true;
         for (var override : named.values()) if (external(override)) return true;

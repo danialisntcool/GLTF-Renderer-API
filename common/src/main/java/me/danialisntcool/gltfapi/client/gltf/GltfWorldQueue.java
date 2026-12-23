@@ -4,6 +4,7 @@ import me.danialisntcool.gltfapi.client.platform.Platform;
 import com.mojang.blaze3d.platform.GlStateManager;
 import com.mojang.blaze3d.systems.RenderSystem;
 import me.danialisntcool.gltfapi.api.client.GltfApi;
+import me.danialisntcool.gltfapi.api.client.GltfBounds;
 import me.danialisntcool.gltfapi.api.client.GltfDrawResult;
 import me.danialisntcool.gltfapi.api.client.GltfMaterialRenderers;
 import me.danialisntcool.gltfapi.api.client.GltfModelHandle;
@@ -48,17 +49,25 @@ public final class GltfWorldQueue {
 
     public enum Stage { ENTITIES, BLOCK_ENTITIES, PARTICLES, LEVEL, OTHER }
 
-    // The view turns camera-relative world axes into view space.
     public static void beginLevel(Matrix4f view, Vec3 position) {
-        if (!GltfRenderer.isRenderingShadowPass()) begin(view, position);
+        if (GltfRenderer.isRenderingShadowPass()) return;
+        GltfShadowQueue.beginLevel();
+        begin(view, position);
     }
 
     public static void terrainDrawn(Matrix4f projection) {
-        if (collecting && camera != null) GltfOcclusion.capture(VIEW, projection, camera);
+        if (collecting && camera != null) {
+            GltfOcclusion.capture(VIEW, projection, camera);
+            Fog.rememberLevel();
+        }
     }
 
     static void begin(Matrix4f view, Vec3 position) {
-        if (camera != null && !flushing) finishOuter();
+        if (camera != null && !flushing) {
+            var outer = new Outer(new Matrix4f(VIEW), new Matrix4f(PROJECTION), VIEWPORT.clone(), camera, drawTarget, collecting, beforeTerrain);
+            finishOuter();
+            OUTER.push(outer);
+        }
         reset();
         GltfFrame.viewportChanged();
         VIEW.set(view);
@@ -72,6 +81,25 @@ public final class GltfWorldQueue {
     }
 
     // A mirror or portal mod renders another level in the middle of this one. Its queue replaces ours, so draw ours first.
+    private record Outer(Matrix4f view, Matrix4f projection, int[] viewport, Vec3 camera, int target, boolean collecting, boolean beforeTerrain) {}
+
+    private static final ArrayDeque<Outer> OUTER = new ArrayDeque<>();
+
+    private static void resumeOuter() {
+        Outer outer = OUTER.pop();
+        VIEW.set(outer.view);
+        PROJECTION.set(outer.projection);
+        System.arraycopy(outer.viewport, 0, VIEWPORT, 0, 4);
+        camera = outer.camera;
+        drawTarget = outer.target;
+        collecting = outer.collecting;
+        beforeTerrain = outer.beforeTerrain;
+        inLevel = true;
+        GltfFrame.viewportChanged();
+        GltfTransmission.beginWorld(drawTarget);
+        GltfBlendQueue.beginWorld(drawTarget);
+    }
+
     private static void finishOuter() {
         int[] port = new int[4];
         GL11.glGetIntegerv(GL11.GL_VIEWPORT, port);
@@ -80,8 +108,17 @@ public final class GltfWorldQueue {
         try {
             RenderSystem.setProjectionMatrix(new Matrix4f(PROJECTION), sorting);
             GL11.glViewport(VIEWPORT[0], VIEWPORT[1], VIEWPORT[2], VIEWPORT[3]);
-            finish();
-            endBlends();
+            var inverse = Platform.replaceInverseView(new org.joml.Matrix3f(VIEW).transpose());
+            boolean fog = Fog.swapLevel();
+            try {
+                Platform.withCamera(VIEW, () -> {
+                    finish();
+                    endBlends();
+                });
+            } finally {
+                if (fog) Fog.swapLevel();
+                Platform.restoreInverseView(inverse);
+            }
         } finally {
             RenderSystem.setProjectionMatrix(projection, sorting);
             GL11.glViewport(port[0], port[1], port[2], port[3]);
@@ -114,6 +151,7 @@ public final class GltfWorldQueue {
             if (stage == Stage.LEVEL) {
                 if (Fog.waiting) endAfterComposition();
                 reset();
+                if (!OUTER.isEmpty()) resumeOuter();
             }
         } finally {
             GltfRenderMetrics.endSubmission(start);
@@ -147,11 +185,32 @@ public final class GltfWorldQueue {
         picture.bindWrite(false);
     }
 
-    // Vanilla switches the fog off at the end of the level.
     private static final class Fog {
         private static boolean waiting;
         private static float start, end;
         private static com.mojang.blaze3d.shaders.FogShape shape;
+
+        private static final float[] LEVEL = new float[2];
+        private static com.mojang.blaze3d.shaders.FogShape levelShape;
+
+        static void rememberLevel() {
+            LEVEL[0] = RenderSystem.getShaderFogStart();
+            LEVEL[1] = RenderSystem.getShaderFogEnd();
+            levelShape = RenderSystem.getShaderFogShape();
+        }
+
+        static boolean swapLevel() {
+            if (levelShape == null) return false;
+            float start = RenderSystem.getShaderFogStart(), end = RenderSystem.getShaderFogEnd();
+            var shape = RenderSystem.getShaderFogShape();
+            RenderSystem.setShaderFogStart(LEVEL[0]);
+            RenderSystem.setShaderFogEnd(LEVEL[1]);
+            RenderSystem.setShaderFogShape(levelShape);
+            LEVEL[0] = start;
+            LEVEL[1] = end;
+            levelShape = shape;
+            return true;
+        }
 
         static void remember() {
             waiting = true;
@@ -184,12 +243,14 @@ public final class GltfWorldQueue {
     static void finish() {
         collecting = false;
         flush();
-        int target = GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING);
-        if (target != drawTarget) GlStateManager._glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, drawTarget);
-        try {
-            GltfImpostors.flush(VIEW);
-        } finally {
-            if (target != drawTarget) GlStateManager._glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, target);
+        if (GltfImpostors.waiting()) {
+            int target = GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING);
+            GlStateManager._glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, drawTarget);
+            try {
+                GltfImpostors.flush(VIEW);
+            } finally {
+                GlStateManager._glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, target);
+            }
         }
         GltfTransmission.flushBehind();
         GltfSceneColor.invalidate();
@@ -197,19 +258,20 @@ public final class GltfWorldQueue {
         beforeTerrain = false;
     }
 
-    // Queued models are drawn later, when the caller's colour is gone.
     private static boolean tinted() {
         float[] color = RenderSystem.getShaderColor();
         return color[0] != 1 || color[1] != 1 || color[2] != 1 || color[3] != 1;
     }
 
-    public static boolean submit(GltfModelHandle handle, GltfRenderContext context) {
-        return submitModel(handle, context).visible();
-    }
-
     public static GltfDrawResult submitModel(GltfModelHandle handle, GltfRenderContext context) {
         GltfModel model = GltfModelManager.getInstance().findModel(handle.location());
         if (model == null) return GltfDrawResult.NOT_LOADED;
+        if (GltfRenderer.isRenderingShadowPass() && !model.requiresCpuDeformation() && GltfMaterialRenderers.find(handle.location()) == null
+                && GltfShadowQueue.accepts(context)) {
+            if (!isVisible(context, model)) return GltfDrawResult.CULLED;
+            GltfShadowQueue.add(model, context);
+            return GltfDrawResult.QUEUED;
+        }
         if (!collecting || camera == null || flushing || GltfRenderer.isRenderingShadowPass()
                 || GltfRenderer.drawsGui() || tinted()
                 || drawTarget != GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING)) {
@@ -218,15 +280,14 @@ public final class GltfWorldQueue {
         var options = context.options();
         boolean custom = GltfMaterialRenderers.find(handle.location()) != null;
         boolean mainBuffers = GltfShaderPackCompat.isWorldSource(context.buffers());
-        GltfRenderState state = NATIVE.pose(model, options);
+        GltfRenderState state = model.renderState(options);
         options.transform(MODEL_VIEW.set(RenderSystem.getModelViewMatrix()).mul(context.poseStack().last().pose()));
-        var coverage = CULLER.world(model, state, MODEL_VIEW);
+        var coverage = custom ? GltfNodeCuller.Coverage.INSIDE : CULLER.world(model, state, MODEL_VIEW);
         if (coverage == GltfNodeCuller.Coverage.OUTSIDE || !withinDistance(model, state)) {
             GltfRenderMetrics.culled();
             return GltfDrawResult.CULLED;
         }
-        // Outline buffers draw glowing entities through walls.
-        if (mainBuffers && GltfOcclusion.testing() && GltfOcclusion.occluded(worldBox(model, state), camera, model.statistics().triangles())) return GltfDrawResult.CULLED;
+        if (mainBuffers && !custom && GltfOcclusion.testing() && GltfOcclusion.occluded(worldBox(model, state), camera, model.statistics().triangles())) return GltfDrawResult.CULLED;
         if (mainBuffers && GltfImpostors.enabled()
                 && GltfImpostors.submit(model, options, state, MODEL_VIEW, relative(), context.packedLight(), context.packedOverlay())) {
             if (GltfInspection.recording()) GltfInspection.record(model, options, MODEL_VIEW, GltfInspection.Decision.IMPOSTOR);
@@ -241,7 +302,7 @@ public final class GltfWorldQueue {
             NATIVE.addWorld(model, state, MODEL_VIEW, context.packedLight(), context.packedOverlay(), options, CULLER, coverage);
             return GltfDrawResult.QUEUED;
         }
-        GltfShaderPackCompat.EntityState shaderState = Platform.BATCHES_WITH_SHADER_PACKS ? GltfShaderPackCompat.worldState(context.buffers()) : null;
+        GltfShaderPackCompat.EntityState shaderState = GltfShaderPackCompat.worldState(context.buffers());
         if (shaderState == null) return GltfApi.draw(handle, context);
         if (GltfInspection.recording()) GltfInspection.record(model, options, MODEL_VIEW, GltfRenderer.decision(coverage));
         GltfRenderRequest request = new GltfRenderRequest(handle, context);
@@ -254,7 +315,6 @@ public final class GltfWorldQueue {
         return GltfDrawResult.QUEUED;
     }
 
-    // Camera-relative space keeps float precision far from the origin.
     private static Matrix4f relative() {
         return RELATIVE.set3x3(Platform.inverseView()).setTranslation(0, 0, 0).mul(MODEL_VIEW);
     }
@@ -307,6 +367,11 @@ public final class GltfWorldQueue {
 
     public static void beginFrame() {
         GltfFrame.begin();
+        try {
+            GltfPersistentStream.beginFrame();
+        } catch (IllegalStateException failure) {
+            GltfPersistentStream.disable(failure);
+        }
         if (GltfShaderPackCompat.packChanged()) GltfRenderer.shaderPackChanged();
         GltfTransmission.cancelWorld();
         GltfSceneColor.trim(System.nanoTime());
@@ -314,6 +379,7 @@ public final class GltfWorldQueue {
         GltfOcclusion.beginFrame();
         GltfImpostors.beginFrame();
         GltfInspection.beginFrame();
+        OUTER.clear();
         reset();
     }
 
@@ -344,7 +410,24 @@ public final class GltfWorldQueue {
                 .mul(relativeTransform(pose, inverseView));
     }
 
-    public static boolean withinShadowDistance(GltfModel model, GltfRenderContext context) {
+    public static boolean isVisible(GltfRenderContext context, GltfModel model) {
+        if (GltfRenderer.isRenderingShadowPass()
+                && !withinShadowDistance(model, context)) {
+            GltfRenderMetrics.culled();
+            return false;
+        }
+        if (context.frustum() == null) {
+            return true;
+        }
+        GltfBounds bounds = model.renderBounds(context.options());
+        Matrix4f transform = context.modelToWorld().mul(context.options().transformationMatrix());
+        double far = Math.max(Math.abs(transform.m30()), Math.max(Math.abs(transform.m31()), Math.abs(transform.m32())));
+        boolean visible = context.frustum().isVisible(bounds.transformed(transform).inflate(Math.ulp((float) far)));
+        if (!visible) GltfRenderMetrics.culled();
+        return visible;
+    }
+
+    private static boolean withinShadowDistance(GltfModel model, GltfRenderContext context) {
         double limit = GltfClientConfig.SHADOW_RENDER_DISTANCE.get();
         if (limit <= 0) return true;
         Matrix4f shadowView = GltfShaderPackCompat.shadowView();

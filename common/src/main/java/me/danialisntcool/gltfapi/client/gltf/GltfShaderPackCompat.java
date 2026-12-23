@@ -83,10 +83,33 @@ final class GltfShaderPackCompat {
         }
     };
 
+    // Newer versions wrap the buffers in a class of their own. The function inside tells what is being drawn.
+    private static final MethodHandle WRAPPED_CHANGE = wrappedChange();
+
+    private static MethodHandle wrappedChange() {
+        try {
+            var field = Class.forName("net.irisshaders.iris.layer.BufferSourceWrapper").getDeclaredField("typeChanger");
+            field.setAccessible(true);
+            return MethodHandles.lookup().unreflectGetter(field).asType(MethodType.methodType(Object.class, Object.class));
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError absent) {
+            return null;
+        }
+    }
+
+    private static Source source(net.minecraft.client.renderer.MultiBufferSource buffers) {
+        if (WRAPPED_CHANGE == null || !buffers.getClass().getName().equals("net.irisshaders.iris.layer.BufferSourceWrapper")) return WRAPPER.get(buffers.getClass());
+        try {
+            return WRAPPER.get(((Object) WRAPPED_CHANGE.invokeExact((Object) buffers)).getClass());
+        } catch (Throwable failure) {
+            if (failure instanceof Error fatal) throw fatal;
+            return Source.OTHER;
+        }
+    }
+
     static boolean isWorldSource(net.minecraft.client.renderer.MultiBufferSource buffers) {
         if (buffers == net.minecraft.client.Minecraft.getInstance().renderBuffers().bufferSource()) return true;
         if (!isShaderPackInUse()) return false;
-        if (WRAPPER.get(buffers.getClass()) != Source.OTHER) return PHASES != null;
+        if (source(buffers) != Source.OTHER) return PHASES != null;
         if (buffers.getClass().getName().startsWith("net.irisshaders") || buffers.getClass().getName().contains("Dispatcher")) {
             missing("batching of entities and block entities", buffers.getClass().getName());
         }
@@ -95,7 +118,6 @@ final class GltfShaderPackCompat {
 
     private static final java.util.Set<String> MISSING = java.util.Collections.synchronizedSet(new java.util.TreeSet<>());
 
-    // A renamed class only makes rendering slower, so nobody would notice it without this message.
     static void missing(String feature, Object detail) {
         if (IS_SHADER_PACK_IN_USE != null && MISSING.add(feature)) {
             LOGGER.warn("This {} version does not support {} for glTF models, a slower path is used ({}). Support: {}",
@@ -110,7 +132,7 @@ final class GltfShaderPackCompat {
     static EntityState worldState(net.minecraft.client.renderer.MultiBufferSource buffers) {
         EntityState ids = captureEntityState();
         if (ids == null || !isShaderPackInUse()) return ids;
-        Source source = WRAPPER.get(buffers.getClass());
+        Source source = source(buffers);
         if (source == Source.OTHER) return ids;
         return PHASES == null ? null : new EntityState(ids.entity, ids.blockEntity, ids.item, source);
     }
@@ -138,7 +160,6 @@ final class GltfShaderPackCompat {
 
     private static Object lastPipeline;
 
-    // Every pack, dimension and option change builds a new pipeline.
     static boolean packChanged() {
         if (PHASES == null) return false;
         try {

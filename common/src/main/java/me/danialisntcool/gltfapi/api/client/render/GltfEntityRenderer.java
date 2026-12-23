@@ -32,7 +32,6 @@ public abstract class GltfEntityRenderer<T extends Entity> extends EntityRendere
         return model;
     }
 
-    // Keep one selector per entity. Null draws the model above at every distance.
     protected GltfScreenLod.Selector levelOfDetail(T entity) {
         return null;
     }
@@ -69,6 +68,38 @@ public abstract class GltfEntityRenderer<T extends Entity> extends EntityRendere
             }
         }
         super.render(entity, yaw, partialTick, poseStack, buffers, packedLight);
+        Platform.drawLeash(entity, partialTick, poseStack, buffers);
+    }
+
+    @Override
+    protected boolean shouldShowName(T entity) {
+        return super.shouldShowName(entity) && (!(entity instanceof LivingEntity living) || nameIsVisible(living));
+    }
+
+    private boolean nameIsVisible(LivingEntity entity) {
+        var client = Minecraft.getInstance();
+        double range = entity.isDiscrete() ? 32 : 64;
+        if (client.player == null || entityRenderDispatcher.distanceToSqr(entity) >= range * range) return false;
+        boolean seen = !entity.isInvisibleTo(client.player);
+        var team = entity.getTeam();
+        if (team != null) {
+            var own = client.player.getTeam();
+            switch (team.getNameTagVisibility()) {
+                case ALWAYS -> {
+                    return seen;
+                }
+                case NEVER -> {
+                    return false;
+                }
+                case HIDE_FOR_OTHER_TEAMS -> {
+                    return own == null ? seen : team.isAlliedTo(own) && (team.canSeeFriendlyInvisibles() || seen);
+                }
+                case HIDE_FOR_OWN_TEAM -> {
+                    return own == null ? seen : !team.isAlliedTo(own) && seen;
+                }
+            }
+        }
+        return Minecraft.renderNames() && entity != client.getCameraEntity() && seen && !entity.isVehicle();
     }
 
     protected int packedOverlay(T entity, float partialTick) {

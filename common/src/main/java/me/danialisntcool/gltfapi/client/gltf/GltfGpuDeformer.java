@@ -24,7 +24,11 @@ final class GltfGpuDeformer {
     static boolean eligible(GltfPrimitive primitive) {
         return primitive.deforms() && (!primitive.material().blends(false) || GltfShaderPackCompat.isRenderingShadowPass())
                 && (primitive.morphTargetCount() == 0 || primitive.morphTexture() != 0)
-                && GltfClientConfig.GPU_DEFORMATION.get() && !unavailable && GL.getCapabilities().OpenGL43
+                && available();
+    }
+
+    static boolean available() {
+        return GltfClientConfig.GPU_DEFORMATION.get() && !unavailable && GL.getCapabilities().OpenGL43
                 && ByteOrder.nativeOrder() == ByteOrder.LITTLE_ENDIAN;
     }
 
@@ -35,7 +39,7 @@ final class GltfGpuDeformer {
         try {
             GltfGpuBuffer input = primitive.vertexBuffer();
             if (!initialize() || input.storageBytes() > maxBlock || output.storageBytes() > maxBlock
-                    || input.format().getVertexSize() != (primitive.skinIndex() >= 0 ? 68 : 36)
+                    || input.format().getVertexSize() != (primitive.skinMode() == 1 ? 68 : 36)
                     || (bytes != 36 && bytes != 56)) return false;
             dispatch(model, state, primitive, input, output.vertexId(), bytes);
             return true;
@@ -117,7 +121,7 @@ final class GltfGpuDeformer {
             GL20.glUniform1i(morphStride, primitive.morphStride());
             GL20.glUniform1i(surfaceStride, authored ? input.surfaceStride() / 4 : 0);
             int count = primitive.indices().length / 3;
-            GL20.glUniform1i(skin, primitive.skinIndex() < 0 ? 0 : 1);
+            GL20.glUniform1i(skin, primitive.skinMode());
             GL20.glUniform1i(morphs, primitive.morphTargetCount());
             GL20.glUniform1i(stride, bytes / 4);
             GL20.glUniform1i(triangles, count);

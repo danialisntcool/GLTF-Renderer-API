@@ -46,7 +46,6 @@ public final class GltfRenderContext {
         return new GltfRenderContext(poseStack, buffers, packedLight, packedOverlay, GltfRenderOptions.DEFAULT);
     }
 
-    /** Composes a model-space socket with this context without mutating the caller's stack or culling matrix. */
     public GltfRenderContext atNode(Matrix4f socket, GltfRenderOptions childOptions) {
         Matrix4f local = options.transformationMatrix().mul(socket);
         PoseStack child = new PoseStack();

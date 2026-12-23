@@ -13,8 +13,8 @@ final class GltfPosedBounds {
         Vector3f transformedMin = new Vector3f();
         Vector3f transformedMax = new Vector3f();
         Vector3f low = new Vector3f(), high = new Vector3f(), localMin = new Vector3f(), localMax = new Vector3f();
-        for (GltfPrimitive primitive : model.primitives()) {
-            if (!state.visibleNodes().get(primitive.nodeIndex())) continue;
+        for (GltfPrimitive primitive : model.boundedParts(state)) {
+            if (!model.visible(primitive, state)) continue;
             float[] weights = state.morphWeights()[primitive.nodeIndex()];
             float[] matrices = primitive.skinIndex() < 0 || primitive.activeJoints().isEmpty() ? null : model.skinMatrices(primitive, state);
             if (matrices == null) {
@@ -25,7 +25,7 @@ final class GltfPosedBounds {
                 primitive.morphOffsets(weights, low, high);
             }
             for (Matrix4f instance : primitive.instances()) {
-                transform.set(state.transforms()[primitive.nodeIndex()]).mul(instance);
+                transform.set(GltfModel.place(primitive, state)).mul(instance);
                 if (matrices == null) {
                     transform.transformAab(localMin, localMax, transformedMin, transformedMax);
                     min.min(transformedMin);
@@ -33,6 +33,7 @@ final class GltfPosedBounds {
                 } else {
                     for (int index = primitive.activeJoints().nextSetBit(0); index >= 0;
                          index = primitive.activeJoints().nextSetBit(index + 1)) {
+                        if (hidden(matrices, index)) continue;
                         primitive.jointBox(index, localMin, localMax);
                         joint.set(matrices, index * 16);
                         transform.mul(joint, joint).transformAab(localMin.add(low), localMax.add(high), transformedMin, transformedMax);
@@ -49,6 +50,10 @@ final class GltfPosedBounds {
         return new GltfBounds(min, max).inflated(0.001F);
     }
 
+    private static boolean hidden(float[] matrices, int joint) {
+        return matrices[joint * 16 + 15] == 0;
+    }
+
     static float[] local(GltfModel model, GltfRenderState state, GltfPrimitive primitive) {
         float[] weights = state.morphWeights()[primitive.nodeIndex()];
         Vector3f min = new Vector3f(Float.POSITIVE_INFINITY), max = new Vector3f(Float.NEGATIVE_INFINITY);
@@ -59,6 +64,7 @@ final class GltfPosedBounds {
             Vector3f morphLow = new Vector3f(), morphHigh = new Vector3f();
             primitive.morphOffsets(weights, morphLow, morphHigh);
             for (int index = primitive.activeJoints().nextSetBit(0); index >= 0; index = primitive.activeJoints().nextSetBit(index + 1)) {
+                if (hidden(matrices, index)) continue;
                 primitive.jointBox(index, boxMin, boxMax);
                 joint.set(matrices, index * 16).transformAab(boxMin.add(morphLow), boxMax.add(morphHigh), low, high);
                 min.min(low);

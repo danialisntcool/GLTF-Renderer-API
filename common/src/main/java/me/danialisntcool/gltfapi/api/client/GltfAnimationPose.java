@@ -4,7 +4,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 
-/** Immutable local-space animation samples, ordered from the base layer to the highest override. */
 public record GltfAnimationPose(List<Layer> layers) {
     public static final GltfAnimationPose EMPTY = new GltfAnimationPose(List.of());
 
@@ -12,8 +11,11 @@ public record GltfAnimationPose(List<Layer> layers) {
         layers = List.copyOf(layers);
     }
 
-    /** Each property receives the remaining weight from the layer beneath it. */
-    public record Layer(GltfAnimationMask mask, List<Sample> samples) {
+    public record Layer(GltfAnimationMask mask, List<Sample> samples, boolean additive) {
+        public Layer(GltfAnimationMask mask, List<Sample> samples) {
+            this(mask, samples, false);
+        }
+
         public Layer {
             Objects.requireNonNull(mask);
             samples = List.copyOf(samples);
@@ -23,7 +25,6 @@ public record GltfAnimationPose(List<Layer> layers) {
         }
     }
 
-    /** Time is sampled directly, including the final key. Exact samples bypass distance quantization. */
     public record Sample(String animation, float timeSeconds, float weight, boolean exact) {
         public Sample(String animation, float timeSeconds, float weight) {
             this(animation, timeSeconds, weight, false);
@@ -52,7 +53,7 @@ public record GltfAnimationPose(List<Layer> layers) {
             }
             if (changed != null) {
                 if (result == null) result = new ArrayList<>(layers);
-                result.set(i, new Layer(layer.mask, changed));
+                result.set(i, new Layer(layer.mask, changed, layer.additive));
             }
         }
         return result == null ? this : new GltfAnimationPose(result);

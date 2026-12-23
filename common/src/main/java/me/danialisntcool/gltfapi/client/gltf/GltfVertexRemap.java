@@ -52,7 +52,6 @@ final class GltfVertexRemap {
                     .cross(edge.set(positions[c] - positions[a], positions[c + 1] - positions[a + 1], positions[c + 2] - positions[a + 2]));
             float length = normal.length();
             if (length > 0 && Float.isFinite(length)) normal.div(length); else normal.set(0, 1, 0);
-            // Neighbours in one plane share corners in spite of rounding.
             int x = Math.round(normal.x * 4096), y = Math.round(normal.y * 4096), z = Math.round(normal.z * 4096);
             for (int corner = triangle; corner < triangle + 3; corner++) {
                 var key = new Corner(indices[corner], x, y, z);

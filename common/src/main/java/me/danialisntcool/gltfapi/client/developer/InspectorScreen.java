@@ -244,7 +244,6 @@ final class InspectorScreen extends PlainScreen {
         else if (selected != null) validateChoices();
     }
 
-    // A reload can remove scenes, clips, materials or nodes that were selected before.
     private void validateChoices() {
         previewFailure = null;
         GltfModel model = model();

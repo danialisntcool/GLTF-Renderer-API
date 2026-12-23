@@ -60,7 +60,6 @@ public final class GltfPreview {
         distance = Math.max(0.05F, Math.min(40, distance * (float) Math.pow(0.88, steps)));
     }
 
-    // Coordinates are in GUI pixels.
     public void draw(GuiGraphics graphics, int x, int y, int width, int height, GltfModel model, GltfRenderOptions options) {
         if (width <= 0 || height <= 0) return;
         graphics.flush();

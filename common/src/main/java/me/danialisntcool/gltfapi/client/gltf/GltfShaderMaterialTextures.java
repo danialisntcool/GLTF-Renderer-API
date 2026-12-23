@@ -116,7 +116,6 @@ final class GltfShaderMaterialTextures {
     }
 
     private static Entry reuse(Key key, long frame) {
-        // Never rewrite maps referenced by draws still queued this frame.
         var it = TEXTURES.entrySet().iterator();
         while (it.hasNext()) {
             var pair = it.next();
@@ -149,9 +148,14 @@ final class GltfShaderMaterialTextures {
     }
 
     static void register(ClassLoader classLoader) throws ReflectiveOperationException {
-        Class<?> registryClass = Class.forName("net.irisshaders.iris.texture.pbr.loader.PBRTextureLoaderRegistry", true, classLoader);
-        Class<?> loaderClass = Class.forName("net.irisshaders.iris.texture.pbr.loader.PBRTextureLoader", true, classLoader);
-        Class<?> consumerClass = Class.forName("net.irisshaders.iris.texture.pbr.loader.PBRTextureLoader$PBRTextureConsumer", true, classLoader);
+        Class<?> loaderClass;
+        try {
+            loaderClass = Class.forName("net.irisshaders.iris.pbr.loader.PBRTextureLoader", true, classLoader);
+        } catch (ClassNotFoundException olderVersion) {
+            loaderClass = Class.forName("net.irisshaders.iris.texture.pbr.loader.PBRTextureLoader", true, classLoader);
+        }
+        Class<?> registryClass = Class.forName(loaderClass.getName() + "Registry", true, classLoader);
+        Class<?> consumerClass = Class.forName(loaderClass.getName() + "$PBRTextureConsumer", true, classLoader);
         var normal = consumerClass.getMethod("acceptNormalTexture", AbstractTexture.class);
         var specular = consumerClass.getMethod("acceptSpecularTexture", AbstractTexture.class);
         Object loader = Proxy.newProxyInstance(loaderClass.getClassLoader(), new Class<?>[]{loaderClass},
@@ -210,7 +214,6 @@ final class GltfShaderMaterialTextures {
         budget = bytes = 0;
     }
 
-    // RGB tint lives in the vertex color, except for glowing materials.
     record Key(GltfTextureInfo base, GltfTextureInfo metallic, GltfTextureInfo normal, GltfTextureInfo occlusion,
                GltfTextureInfo emissive, float metal, float roughness, float normalScale, float strength,
                float red, float green, float blue, float tintRed, float tintGreen, float tintBlue,
@@ -282,7 +285,6 @@ final class GltfShaderMaterialTextures {
 
         @Override
         public void load(ResourceManager resources) {
-            // Generated and owned by the renderer.
         }
 
         @Override
@@ -293,7 +295,6 @@ final class GltfShaderMaterialTextures {
 
         AbstractTexture map(boolean normal) {
             int slot = normal ? GltfMaterialBaker.NORMAL : GltfMaterialBaker.SPECULAR;
-            // The shader mod may discard its holder independently when a shader pack changes.
             return new AbstractTexture() {
                 @Override public int getId() { return ids[slot]; }
                 @Override public void load(ResourceManager resources) { }

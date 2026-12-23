@@ -7,6 +7,8 @@ import com.mojang.blaze3d.vertex.PoseStack;
 import net.minecraft.client.Camera;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.renderer.MultiBufferSource;
+import net.minecraft.world.entity.Mob;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.ShaderInstance;
 import net.minecraft.client.renderer.culling.Frustum;
@@ -21,11 +23,9 @@ import org.joml.Matrix3f;
 import org.joml.Matrix4f;
 import org.joml.Quaternionf;
 
-// Everything that differs between Minecraft versions. The neoforge project has a class with the same methods.
 public final class Platform {
     public static final String SHADER_MOD = "oculus";
     public static final String SHADER_MOD_NAME = "Oculus";
-    public static final boolean BATCHES_WITH_SHADER_PACKS = true;
 
     private Platform() {
     }
@@ -54,7 +54,6 @@ public final class Platform {
         stack.mulPoseMatrix(matrix);
     }
 
-    // The -Z axis points at the viewer.
     public static Quaternionf cameraRotation(Camera camera) {
         return camera.rotation();
     }
@@ -73,12 +72,10 @@ public final class Platform {
         RenderSystem.applyModelViewMatrix();
     }
 
-    // Turns view space back into world axes.
     public static Matrix3f inverseView() {
         return RenderSystem.getInverseViewRotationMatrix();
     }
 
-    // For scenes with their own camera. Pass the result to restoreInverseView.
     public static Matrix3f replaceInverseView(Matrix3f value) {
         Matrix3f previous = new Matrix3f(RenderSystem.getInverseViewRotationMatrix());
         RenderSystem.setInverseViewRotationMatrix(value);
@@ -94,16 +91,24 @@ public final class Platform {
         else Lighting.setupLevel(view);
     }
 
-    // The mod's shaders light in view space, which is what this version already provides.
     public static void prepareShader(ShaderInstance shader) {
     }
 
-    // This version draws leashes in MobRenderer only.
     public static boolean showsLeash(Entity entity, Frustum frustum) {
-        return false;
+        Entity holder = entity instanceof Mob mob ? mob.getLeashHolder() : null;
+        return holder != null && frustum.isVisible(holder.getBoundingBoxForCulling());
     }
 
-    // This version keeps the camera outside the model-view matrix, so nothing has to be put back.
+    // Only MobRenderer draws leashes in this version.
+    public static void drawLeash(Entity entity, float partialTick, PoseStack stack, MultiBufferSource buffers) {
+        if (entity instanceof Mob mob && mob.getLeashHolder() != null) Leash.draw(mob, mob.getLeashHolder(), partialTick, stack, buffers);
+    }
+
+    // Null when the game skips hidden particles on its own.
+    public static Frustum particleFrustum() {
+        return Minecraft.getInstance().levelRenderer.getFrustum();
+    }
+
     public static void withCamera(Matrix4f view, Runnable draw) {
         draw.run();
     }

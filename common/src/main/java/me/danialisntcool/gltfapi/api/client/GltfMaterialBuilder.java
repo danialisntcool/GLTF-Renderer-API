@@ -48,7 +48,6 @@ public final class GltfMaterialBuilder {
         return id == null ? null : new GltfTextureInfo(id, 0, 0, 0, 1, 1, 0, GltfSampler.DEFAULT);
     }
 
-    // Factors are linear light, as in glTF files.
     public GltfMaterialBuilder baseColor(float red, float green, float blue, float alpha) {
         this.red = red;
         this.green = green;
@@ -108,7 +107,6 @@ public final class GltfMaterialBuilder {
         return this;
     }
 
-    // The map is multiplied by the emissive colour, which is black by default.
     public GltfMaterialBuilder emissiveTexture(ResourceLocation id) {
         return emissiveTexture(texture(id));
     }

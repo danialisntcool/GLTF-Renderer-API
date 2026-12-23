@@ -1,51 +1,23 @@
 package me.danialisntcool.gltfapi.client.gltf;
 
 import com.mojang.blaze3d.systems.RenderSystem;
-import it.unimi.dsi.fastutil.floats.FloatArrayList;
-import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
 import me.danialisntcool.gltfapi.api.client.GltfRenderOptions;
-import me.danialisntcool.gltfapi.generated.ModMetadata;
-import org.joml.Matrix3f;
 import org.joml.Matrix4f;
 import org.lwjgl.opengl.GL11;
 
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Map;
 
 public final class GltfNativeBatch implements AutoCloseable {
-    private static final java.util.ArrayDeque<FloatArrayList> POOL = new java.util.ArrayDeque<>();
-    private static long retainedBytes;
     private static final int MIRRORED = 1;
     private static final int DISSOLVING = 2;
+    private static final int KINDS = 4;
     private static final Matrix4f IDENTITY = new Matrix4f();
-    private final GltfBatchPoses poses = new GltfBatchPoses();
-    private final List<Map<GltfPrimitive, FloatArrayList>> groups = List.of(new LinkedHashMap<>(), new LinkedHashMap<>(),
-            new LinkedHashMap<>(), new LinkedHashMap<>());
+    private final GltfInstances instances = new GltfInstances(KINDS);
     private final Runnable beforeFlush;
     private final Matrix4f basePose = new Matrix4f();
     private final Matrix4f pose = new Matrix4f();
     private final Matrix4f nodeLocal = new Matrix4f();
     private final GltfNodeCuller culler = new GltfNodeCuller();
-    private final Matrix3f normal = new Matrix3f();
-    private final float[] instance = new float[32];
-    private static final FloatArrayList MERGED = new FloatArrayList();
-    private final FloatArrayList palettes = new FloatArrayList();
-    private final Object2IntOpenHashMap<Pose> poseOffsets = new Object2IntOpenHashMap<>();
-    private int packedFloats;
     private boolean fullLight;
-
-    private record Pose(float[] weights, float[] matrices, int count) {
-        @Override
-        public boolean equals(Object other) {
-            return other instanceof Pose pose && weights == pose.weights && matrices == pose.matrices && count == pose.count;
-        }
-
-        @Override
-        public int hashCode() {
-            return System.identityHashCode(weights) * 31 + System.identityHashCode(matrices);
-        }
-    }
 
     public GltfNativeBatch() {
         this(() -> {});
@@ -56,7 +28,7 @@ public final class GltfNativeBatch implements AutoCloseable {
     }
 
     boolean isEmpty() {
-        return packedFloats == 0;
+        return instances.isEmpty();
     }
 
     public void add(GltfModel model, Matrix4f transform, int light, int overlay, GltfRenderOptions options) {
@@ -64,7 +36,7 @@ public final class GltfNativeBatch implements AutoCloseable {
     }
 
     public boolean submit(GltfModel model, Matrix4f transform, int light, int overlay, GltfRenderOptions options) {
-        GltfRenderState state = poses.get(model, options);
+        GltfRenderState state = model.renderState(options);
         Matrix4f modelView = culler.modelView(transform);
         var coverage = culler.begin(model, state, modelView);
         if (coverage == GltfNodeCuller.Coverage.OUTSIDE) return false;
@@ -81,10 +53,6 @@ public final class GltfNativeBatch implements AutoCloseable {
         return true;
     }
 
-    GltfRenderState pose(GltfModel model, GltfRenderOptions options) {
-        return poses.get(model, options);
-    }
-
     private void add(GltfModel model, GltfRenderState state, Matrix4f modelView, int light, int overlay,
                      GltfRenderOptions options, GltfNodeCuller.Coverage coverage) {
         boolean partial = coverage == GltfNodeCuller.Coverage.PARTIAL;
@@ -92,11 +60,12 @@ public final class GltfNativeBatch implements AutoCloseable {
         boolean transmits = model.hasTransmission(options) && GltfTransmission.usesScene();
         var streaming = GltfModelManager.getInstance().streaming();
         boolean gui = streaming != null && GltfRenderer.drawsGui();
-        for (GltfPrimitive primitive : model.primitives(options)) {
-            if (!state.visibleNodes().get(primitive.nodeIndex())) continue;
+        int tint = model.copyTint(options);
+        for (GltfPrimitive primitive : model.untintedParts(options, state)) {
+            if (!model.visible(primitive, state)) continue;
             if (streaming != null) streaming.request(model, state, primitive, modelView, gui);
             boolean transmit = transmits && GltfTransmission.deferrable(model, primitive);
-            Matrix4f node = state.transforms()[primitive.nodeIndex()];
+            Matrix4f node = GltfModel.place(primitive, state);
             boolean mirroredNode = model.mirrored(primitive, state, node);
             basePose.set(modelView).mul(node);
             for (Matrix4f local : primitive.instances()) {
@@ -109,7 +78,7 @@ public final class GltfNativeBatch implements AutoCloseable {
                 }
                 if (transmit) GltfTransmission.add(model, state, primitive, modelView, pose, light, overlay,
                         mirroredNode ^ flips(primitive, local), dissolve);
-                else add(model, state, primitive, pose, light, overlay, mirroredNode ^ flips(primitive, local), dissolve);
+                else add(model, state, primitive, pose, light, overlay, mirroredNode ^ flips(primitive, local), dissolve, tint);
             }
         }
     }
@@ -120,43 +89,12 @@ public final class GltfNativeBatch implements AutoCloseable {
     }
 
     void add(GltfModel model, GltfRenderState state, GltfPrimitive primitive, Matrix4f pose, int light, int overlay,
-             boolean mirrored, float dissolve) {
-        GltfPrimitive draw = primitive.deforms() ? primitive : primitive.materialOwner();
-        var target = groups.get((mirrored ? MIRRORED : 0) + (dissolve != 0 ? DISSOLVING : 0));
-        int capacity = Math.min(GltfInstanceBuffer.maxInstances() * 32, ModMetadata.STAGING_BYTES / Float.BYTES);
-        int morphs = draw.morphTargetCount();
-        Pose key = !draw.deforms() ? null : new Pose(morphs == 0 ? null : state.morphWeights()[draw.nodeIndex()],
-                draw.skinIndex() < 0 ? null : model.skinMatrices(draw, state), morphs);
-        int needed = key == null || poseOffsets.containsKey(key) ? 32 : 32 + GltfPoseBuffer.size(model, state, draw);
-        if (packedFloats + needed > capacity) {
-            flush();
-            if (key != null) needed = 32 + GltfPoseBuffer.size(model, state, draw);
-        }
-        if (needed > capacity) throw new IllegalStateException("A pose exceeds the instance staging limit");
-        pack(pose, light, overlay, instance, normal);
-        instance[23] = dissolve;
-        if (key != null) {
-            int offset = poseOffsets.getOrDefault(key, -1);
-            if (offset < 0) poseOffsets.put(key, offset = GltfPoseBuffer.append(palettes, model, state, draw));
-            // The spare fourth component of the first normal column addresses the pose in RGBA texels.
-            instance[19] = offset;
-        }
-        FloatArrayList instances = target.computeIfAbsent(draw, ignored -> acquire());
-        instances.addElements(instances.size(), instance);
-        packedFloats += needed;
+             boolean mirrored, float dissolve, int tint) {
+        GltfPrimitive mesh = primitive.deforms() ? primitive : primitive.materialOwner();
+        int kind = (mirrored ? MIRRORED : 0) + (dissolve != 0 ? DISSOLVING : 0);
+        while (!instances.add(kind, mesh, model, state, mesh, pose, light, overlay, dissolve, tint)) flush();
     }
 
-    static void pack(Matrix4f pose, int light, int overlay, float[] output, Matrix3f normal) {
-        pose.get(output, 0);
-        normal.set(pose).invert().transpose();
-        output[16] = normal.m00(); output[17] = normal.m01(); output[18] = normal.m02(); output[19] = 0;
-        output[20] = normal.m10(); output[21] = normal.m11(); output[22] = normal.m12(); output[23] = 0;
-        output[24] = normal.m20(); output[25] = normal.m21(); output[26] = normal.m22(); output[27] = 0;
-        output[28] = light & 65535; output[29] = light >>> 16 & 65535;
-        output[30] = overlay & 65535; output[31] = overlay >>> 16 & 65535;
-    }
-
-    // Ignores the light map, which can be darkened by effects while a picture is taken.
     void flushFullLight() {
         fullLight = true;
         try {
@@ -173,17 +111,14 @@ public final class GltfNativeBatch implements AutoCloseable {
         try (GltfNativeState ignored = GltfNativeState.forModels()) {
             GltfNativeState.useWorldLight();
             if (fullLight) RenderSystem.setShaderTexture(2, GltfRenderer.WHITE_TEXTURE);
-            MERGED.clear();
-            for (var kind : groups) for (var instances : kind.values()) MERGED.addElements(MERGED.size(), instances.elements(), 0, instances.size());
-            int texture = GltfInstanceBuffer.upload(MERGED.elements(), 0, MERGED.size(), palettes.elements(), palettes.size());
+            int texture = instances.upload();
             try {
-                int base = 0;
-                for (int kind = 0; kind < groups.size(); kind++) {
-                    if (groups.get(kind).isEmpty()) continue;
-                    boolean mirrored = (kind & MIRRORED) != 0;
+                for (int kind = 0; kind < KINDS; kind++) {
+                    if (instances.isEmpty(kind)) continue;
+                    boolean mirrored = (kind & MIRRORED) != 0, dissolving = (kind & DISSOLVING) != 0;
                     int face = mirrored ? GltfRenderer.flipFrontFace() : 0;
                     try {
-                        base = drawGroup(kind, base, texture);
+                        instances.each(kind, (mesh, texel, copies) -> draw(mesh, texel, copies, texture, dissolving));
                     } finally {
                         if (mirrored) GL11.glFrontFace(face);
                     }
@@ -196,59 +131,21 @@ public final class GltfNativeBatch implements AutoCloseable {
         }
     }
 
-    // Offsets are in RGBA texels and follow the order in which the groups were merged.
-    private int drawGroup(int kind, int base, int texture) {
-        int poses = MERGED.size() / 4;
-        for (var entry : groups.get(kind).entrySet()) {
-            GltfPrimitive primitive = entry.getKey();
-            int size = entry.getValue().size();
-            var shader = GltfRenderer.configureNativeShader(primitive, 0, 0, GltfRenderer.nativeShader(primitive, (kind & DISSOLVING) != 0));
-            RenderSystem.setShader(() -> shader);
-            shader.getUniform("HasInstances").set(1);
-            try {
-                shader.getUniform("InstanceBase").set(base);
-                shader.getUniform("PoseBase").set(poses);
-                primitive.vertexBuffer().drawInstances(IDENTITY, RenderSystem.getProjectionMatrix(), shader, size / 32, texture);
-            } finally {
-                shader.getUniform("HasInstances").set(0);
-            }
-            base += size / 4;
+    private void draw(GltfPrimitive mesh, int texel, int copies, int texture, boolean dissolving) {
+        var shader = GltfRenderer.configureNativeShader(mesh, 0, 0, GltfRenderer.nativeShader(mesh, dissolving));
+        RenderSystem.setShader(() -> shader);
+        shader.getUniform("HasInstances").set(1);
+        try {
+            shader.getUniform("InstanceBase").set(texel);
+            shader.getUniform("PoseBase").set(instances.poses());
+            mesh.vertexBuffer().drawInstances(IDENTITY, RenderSystem.getProjectionMatrix(), shader, copies, texture);
+        } finally {
+            shader.getUniform("HasInstances").set(0);
         }
-        return base;
     }
 
     @Override
     public void close() {
-        for (var kind : groups) {
-            for (var instances : kind.values()) recycle(instances);
-            kind.clear();
-        }
-        poses.clear();
-        poseOffsets.clear();
-        palettes.clear();
-        packedFloats = 0;
-    }
-
-    private static void recycle(FloatArrayList data) {
-        data.clear();
-        long size = (long) data.elements().length * Float.BYTES;
-        if (POOL.size() < 64 && size + retainedBytes <= ModMetadata.STAGING_BYTES) {
-            POOL.addLast(data);
-            retainedBytes += size;
-        }
-    }
-
-    private static FloatArrayList acquire() {
-        FloatArrayList data = POOL.pollFirst();
-        if (data == null) return new FloatArrayList();
-        retainedBytes -= (long) data.elements().length * Float.BYTES;
-        return data;
-    }
-
-    static void clearPool() {
-        MERGED.clear();
-        MERGED.trim();
-        POOL.clear();
-        retainedBytes = 0;
+        instances.clear();
     }
 }

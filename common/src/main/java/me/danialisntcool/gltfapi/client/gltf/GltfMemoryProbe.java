@@ -10,7 +10,6 @@ import java.lang.management.ManagementFactory;
 import java.util.Locale;
 import java.util.function.LongSupplier;
 
-/** The active GL context identifies the rendering GPU even on dual-adapter machines. */
 record GltfMemoryProbe(String source, long ceiling, long reserve, int divisor, LongSupplier freeBytes) {
     static final long MIB = 1024L * 1024;
     static final long UNKNOWN = -1;
@@ -41,7 +40,6 @@ record GltfMemoryProbe(String source, long ceiling, long reserve, int divisor, L
                     if (total > 0) return systemMemory(total, os::getFreeMemorySize);
                 }
             } catch (RuntimeException | LinkageError unavailable) {
-                // Some trimmed Java runtimes omit jdk.management.
             }
         }
         return fallback(shared);

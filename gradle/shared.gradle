@@ -105,6 +105,7 @@ tasks.withType(Jar).configureEach {
 // The LWJGL bindings are named modules that require org.lwjgl. A dedicated server has no LWJGL and would refuse to start.
 // Without the descriptor they keep their names, so the loader still finds duplicates in other mods.
 // Raise the nestedModules input in both build files when this changes.
+final long ENTRY_TIME = 315619200000L
 ext.relaxNestedModules = { File archive ->
     FileSystems.newFileSystem(archive.toPath(), (ClassLoader) null).withCloseable { outer ->
         Files.newDirectoryStream(outer.getPath('META-INF/jarjar'), 'lwjgl-*.jar').withCloseable { it.toList() }.each { nested ->
@@ -118,8 +119,10 @@ ext.relaxNestedModules = { File archive ->
                     def library = nested.fileName.toString().replaceFirst(/^lwjgl-(\w+)-.*/, '$1')
                     manifest.mainAttributes.putValue('Automatic-Module-Name', "org.lwjgl.${library}")
                     Files.newOutputStream(file).withCloseable { manifest.write(it) }
+                    Files.setLastModifiedTime(file, java.nio.file.attribute.FileTime.fromMillis(ENTRY_TIME))
                 }
                 Files.copy(copy, nested, StandardCopyOption.REPLACE_EXISTING)
+                Files.setLastModifiedTime(nested, java.nio.file.attribute.FileTime.fromMillis(ENTRY_TIME))
             } finally {
                 Files.delete(copy)
             }

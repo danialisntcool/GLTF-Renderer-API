@@ -94,7 +94,7 @@ final class GltfTransmission {
         GltfTransmission queue = !deferring() ? IMMEDIATE
                 : GltfWorldQueue.beforeTerrain() && GltfWorldQueue.hiddenByTerrain(model, state, view) ? BEHIND : FRONT;
         queue.include(state, primitive, pose);
-        queue.batch.add(model, state, primitive, pose, light, overlay, mirrored, dissolve);
+        queue.batch.add(model, state, primitive, pose, light, overlay, mirrored, dissolve, 0);
     }
 
     static boolean hasImmediate() {
@@ -162,14 +162,12 @@ final class GltfTransmission {
                     pixel(left, viewport[2], -blur), pixel(bottom, viewport[3], -blur),
                     pixel(right, viewport[2], blur + 1), pixel(top, viewport[3], blur + 1));
         }
-        // An empty region means every surface is off screen, so a one-pixel copy keeps the draw valid.
         if (region.isEmpty()) region = new GltfSceneColor.Region(0, 0, 1, 1);
         GltfSceneColor.refresh();
         GltfSceneColor.capture(region, lod);
         activeRegion = region;
     }
 
-    // An index near one barely scatters, however rough the surface is.
     private static float blur(GltfMaterial material) {
         return material.roughnessFactor() * Math.max(0, Math.min(1, material.extensions().ior() * 2 - 2));
     }
@@ -217,9 +215,11 @@ final class GltfTransmission {
         RenderSystem.depthMask(true);
         if (mode == BLENDED) {
             RenderSystem.enableBlend();
+            RenderSystem.blendEquation(org.lwjgl.opengl.GL14.GL_FUNC_ADD);
             RenderSystem.blendFuncSeparate(GL11.GL_ONE, GL11.GL_ONE_MINUS_SRC_ALPHA, GL11.GL_ONE, GL11.GL_ONE_MINUS_SRC_ALPHA);
         } else if (material.alphaMode() == GltfMaterial.AlphaMode.BLEND) {
             RenderSystem.enableBlend();
+            RenderSystem.blendEquation(org.lwjgl.opengl.GL14.GL_FUNC_ADD);
             if (GltfRenderer.drawsGui()) {
                 RenderSystem.blendFuncSeparate(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA, GL11.GL_ONE, GL11.GL_ONE_MINUS_SRC_ALPHA);
             } else {

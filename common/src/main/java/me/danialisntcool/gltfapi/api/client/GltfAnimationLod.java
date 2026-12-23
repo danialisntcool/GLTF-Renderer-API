@@ -2,17 +2,14 @@ package me.danialisntcool.gltfapi.api.client;
 
 import java.util.Objects;
 
-/** Keeps animation sampling at full rate nearby and shares sampled poses farther away. */
 public record GltfAnimationLod(double fullRateDistance, int distantSamplesPerSecond) {
     public static final GltfAnimationLod FULL_RATE = new GltfAnimationLod(Double.POSITIVE_INFINITY, 1);
 
-    /** Adaptive entity policy. Direct sample(options, distance) calls use its distance fallback. */
     public static final GltfAnimationLod SCREEN_SPACE = new GltfAnimationLod(32, 12);
     private static final GltfAnimationLod SMALL = new GltfAnimationLod(0, 24);
     private static final GltfAnimationLod DISTANT = new GltfAnimationLod(0, 12);
     private static final GltfAnimationLod TINY = new GltfAnimationLod(0, 6);
 
-    /** Quantizes visual samples only. Controller time, events and exact samples remain independent. */
     public static GltfRenderOptions sampleProjected(GltfRenderOptions options, double diameterPixels) {
         Objects.requireNonNull(options);
         if (!(diameterPixels > 0) || diameterPixels >= 128 || !options.animated()) return options;
@@ -45,7 +42,6 @@ public record GltfAnimationLod(double fullRateDistance, int distantSamplesPerSec
     float quantize(float time) {
         double bucket = Math.floor((double) time * distantSamplesPerSecond);
         float next = (float) ((bucket + 1) / distantSamplesPerSecond);
-        // A sample boundary such as 0.7 seconds can be represented by the float just below it.
         return next == time ? next : (float) (bucket / distantSamplesPerSecond);
     }
 }

@@ -21,7 +21,6 @@ final class GltfTranslucentTerrain {
     interface Blocks {
         boolean empty(int sectionX, int sectionY, int sectionZ);
 
-        // Zero for blocks without translucent faces. Neighbours of one kind share no visible face.
         int kind(int x, int y, int z);
     }
 
@@ -34,6 +33,10 @@ final class GltfTranslucentTerrain {
         private final RandomSource random = RandomSource.create(0);
         private ClientLevel level;
         private long frame = -1;
+        private long lastKey;
+        private LevelChunkSection lastSection;
+        private boolean lastEmpty;
+        private boolean known;
 
         World() {
             kinds.defaultReturnValue(-1);
@@ -43,6 +46,12 @@ final class GltfTranslucentTerrain {
             if (frame != GltfFrame.index()) sections.clear();
             frame = GltfFrame.index();
             level = Minecraft.getInstance().level;
+        }
+
+        void close() {
+            level = null;
+            lastSection = null;
+            known = false;
         }
 
         private LevelChunkSection section(int x, int y, int z) {
@@ -55,16 +64,22 @@ final class GltfTranslucentTerrain {
         @Override
         public boolean empty(int x, int y, int z) {
             long key = SectionPos.asLong(x, y, z);
-            if (sections.containsKey(key)) return sections.get(key);
-            LevelChunkSection section = section(x, y, z);
-            boolean empty = section == null || section.hasOnlyAir() || !section.maybeHas(state -> kind(state) != 0);
-            sections.put(key, empty);
-            return empty;
+            if (known && key == lastKey) return lastEmpty;
+            lastSection = section(x, y, z);
+            if (sections.containsKey(key)) {
+                lastEmpty = sections.get(key);
+            } else {
+                lastEmpty = lastSection == null || lastSection.hasOnlyAir() || !lastSection.maybeHas(state -> kind(state) != 0);
+                sections.put(key, lastEmpty);
+            }
+            lastKey = key;
+            known = true;
+            return lastEmpty;
         }
 
         @Override
         public int kind(int x, int y, int z) {
-            LevelChunkSection section = section(x >> 4, y >> 4, z >> 4);
+            LevelChunkSection section = known && lastKey == SectionPos.asLong(x >> 4, y >> 4, z >> 4) ? lastSection : section(x >> 4, y >> 4, z >> 4);
             return section == null ? 0 : kind(section.getBlockState(x & 15, y & 15, z & 15));
         }
 
@@ -102,7 +117,7 @@ final class GltfTranslucentTerrain {
         try {
             return lastResult = hides(WORLD, state.box(model), view, camera);
         } finally {
-            WORLD.level = null;
+            WORLD.close();
         }
     }
 
@@ -134,7 +149,6 @@ final class GltfTranslucentTerrain {
             double tx = exit(x, dx, lowX, size), ty = exit(y, dy, lowY, size), tz = exit(z, dz, lowZ, size);
             double t = Math.min(tx, Math.min(ty, tz));
             if (t >= 1) return false;
-            // Clamping keeps rounding from moving back into the cell that was just left.
             bx = tx == t ? dx > 0 ? lowX + size : lowX - 1 : clamp(floor(x + dx * t), lowX, size);
             by = ty == t ? dy > 0 ? lowY + size : lowY - 1 : clamp(floor(y + dy * t), lowY, size);
             bz = tz == t ? dz > 0 ? lowZ + size : lowZ - 1 : clamp(floor(z + dz * t), lowZ, size);
@@ -157,7 +171,7 @@ final class GltfTranslucentTerrain {
     static void clear() {
         WORLD.sections.clear();
         WORLD.kinds.clear();
-        WORLD.level = null;
+        WORLD.close();
         lastState = null;
     }
 }

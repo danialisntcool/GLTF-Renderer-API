@@ -56,6 +56,7 @@ public final class GltfDrawPathSmoke {
             bufferedGlassShowsWhatIsInside(h);
             customPartsAreDrawnBeforeGlass(h);
             sharedSkinsAreSentOnce(h);
+            aMirrorKeepsTheQueueOfTheLevelAround(h);
             stateIsRestored(h);
             h.checkErrors("draw paths");
         }
@@ -169,6 +170,28 @@ public final class GltfDrawPathSmoke {
             for (NativeImage image : images) image.close();
             check(delta < 0.02, "renderWorld lost the colour of the caller for " + name + ", difference " + delta);
         }
+    }
+
+    private static void aMirrorKeepsTheQueueOfTheLevelAround(GltfRenderHarness h) {
+        NativeImage[] images = new NativeImage[2];
+        for (int path = 0; path < 2; path++) {
+            h.begin(0.2F, 0.2F, 0.2F);
+            var context = h.context(FRONT, GltfRenderOptions.DEFAULT, GltfRenderMode.NATIVE);
+            var second = h.context(new Matrix4f().translation(1.2F, 0.6F, -4), GltfRenderOptions.DEFAULT, GltfRenderMode.NATIVE);
+            GltfWorldQueue.begin(new Matrix4f(), net.minecraft.world.phys.Vec3.ZERO);
+            check(GltfApi.submit(model("ball0.gltf"), context) == me.danialisntcool.gltfapi.api.client.GltfDrawResult.QUEUED, "The level has no queue");
+            if (path == 1) {
+                GltfWorldQueue.begin(new Matrix4f().rotateY(1), new net.minecraft.world.phys.Vec3(50, 0, 0));
+                GltfWorldQueue.finished(GltfWorldQueue.Stage.LEVEL);
+            }
+            check(GltfApi.submit(model("ball1.gltf"), second) == me.danialisntcool.gltfapi.api.client.GltfDrawResult.QUEUED, "The mirror ended the queue of the level around it");
+            GltfWorldQueue.finish();
+            GltfWorldQueue.endBlends();
+            images[path] = h.image();
+        }
+        double delta = difference(images[0], images[1]);
+        for (NativeImage image : images) image.close();
+        check(delta < 0.02, "A mirror changed the picture by " + delta);
     }
 
     private static void bufferedGlassShowsWhatIsInside(GltfRenderHarness h) {

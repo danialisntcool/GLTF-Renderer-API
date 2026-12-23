@@ -39,7 +39,7 @@ final class GltfBufferedPbrTypes {
         Bindings bindings = new Bindings(material, extended);
         return new DrawType(extended ? "gltf_buffered_layers" : "gltf_buffered_pbr",
                 extended ? GltfVertexFormats.BUFFERED_EXTENDED : GltfVertexFormats.BUFFERED_PBR,
-                VertexFormat.Mode.TRIANGLES, 1536, true, bindings::setup, bindings::clear) {
+                VertexFormat.Mode.TRIANGLES, 1536, false, bindings::setup, bindings::clear) {
             @Override
             protected void submit(Runnable draw) {
                 int timing = GltfGpuTiming.begin();

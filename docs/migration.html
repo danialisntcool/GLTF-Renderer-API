@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="How to move a mod or modpack from glTF Renderer API 1.x to 2.0.">
-  <title>Migrate to 2.0 – glTF Renderer API</title>
+  <meta name="description" content="How to move a mod or modpack from glTF Renderer API 1.x to 2.x, and what changed in 2.1.">
+  <title>Migrate to 2.x – glTF Renderer API</title>
   <link rel="icon" type="image/svg+xml" href="logo.svg">
   <link rel="stylesheet" href="site.css">
   <script src="guide.js" defer></script>
@@ -24,7 +24,7 @@
   </header>
   <main class="wrap">
     <div class="page-title">
-      <h1>Migrate from 1.x to 2.0</h1>
+      <h1>Migrate from 1.x to 2.x</h1>
       <p class="intro">Use one file for players and servers. If you build an addon, switch to the developer JAR for your loader and check how your models render.</p>
     </div>
     <div class="docs">
@@ -38,6 +38,7 @@
         <a href="#look">Models that look different</a>
         <a href="#new">Worth adopting</a>
         <a href="#neoforge">Port to NeoForge 1.21.1</a>
+        <a href="#next">From 2.0 to 2.1</a>
         </nav>
       </div>
       <div class="content">
@@ -45,8 +46,8 @@
           <h2>Players and modpacks</h2>
           <ol>
             <li>Remove the old <code>gltf_renderer_api-1.x.jar</code> from <code>mods/</code>. Both loaders selected 2.0.0 when both files were present in testing. Keeping one copy makes updates easier to track.</li>
-            <li>Add <code>GLTFRA-ML-V2.0.0R.jar</code>. The same file works on Forge 1.20.1 and NeoForge 1.21.1.</li>
-            <li>If your server uses the library, update it and every player’s client together. The library accepts 2.0.x peers on the same loader and game version. A player with the library can join a server without it.</li>
+            <li>Add <code>GLTFRA-ML-V2.1.0R.jar</code>. The same file works on Forge 1.20.1 and NeoForge 1.21.1.</li>
+            <li>If your server uses the library, update it and every player’s client together. Both sides need the same game version and loader. A player with the library can join a server without it.</li>
           </ol>
           <h3>Dedicated server startup</h3>
           <p>Forge 1.20.1 servers with 1.1.0 could stop at <code>Module org.lwjgl not found, required by org.lwjgl.ktx</code>. Version 2.0.0 packages the bindings so neither server needs the client graphics modules. Install the universal file on the server and keep rendering code on the client. See <a href="index.html#sides">what can run on both sides</a>.</p>
@@ -71,7 +72,7 @@
             <dt>Commands</dt>
             <dd><code>/gltfprofile</code> and <code>/gltfbenchmark</code> no longer need operator rights.</dd>
             <dt>KTX2 formats</dt>
-            <dd>KTX2 images must use BasisU, 8-bit channels, BC1, BC3 or BC7. Supply a PNG or JPEG fallback for other formats. The uploader now uses a different path. Linux verification is still pending.</dd>
+            <dd>KTX2 images must use BasisU, 8-bit channels, BC1, BC3 or BC7. Supply a PNG or JPEG fallback for other formats.</dd>
           </dl>
         </section>
         <section id="look">
@@ -112,6 +113,20 @@
             <li><code>GltfBlockEntityRenderer</code> supplies the render bounding box itself. Override <code>renderBounds</code> for models that move far from their block.</li>
             <li>Baked model JSON files stay the same.</li>
           </ul>
+        </section>
+        <section id="next">
+          <h2>From 2.0 to 2.1</h2>
+          <p>Swap the file. Addons built against 2.0.0 run without changes, because the public classes and methods are all still there. These fixes can change what you see:</p>
+          <dl>
+            <dt>Rotated blocks</dt>
+            <dd>Baked block models now turn around the center of the block when a block state sets <code>x</code> or <code>y</code>, as vanilla models do. Remove any offset you added to correct the old position.</dd>
+            <dt>Hidden block faces</dt>
+            <dd>Faces of a baked model that lie on the edge of the block are left out when a solid neighbor covers them.</dd>
+            <dt>Name tags and leashes</dt>
+            <dd><code>GltfEntityRenderer</code> follows the vanilla rules for name tags and draws leashes on both loaders.</dd>
+            <dt>Damaged files</dt>
+            <dd>A model with a broken animation channel, a missing texture image or a wrong number of morph weights now loads without that piece. <code>/gltf validate</code> lists what was skipped.</dd>
+          </dl>
         </section>
       </div>
     </div>

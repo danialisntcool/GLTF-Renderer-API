@@ -21,7 +21,6 @@ final class GltfNodeCuller {
                 || GltfShaderPackCompat.isRenderingShadowPass() || GltfMaterialRenderers.find(model.location()) != null) {
             return Coverage.INSIDE;
         }
-        // A single skinned mesh has no separate parts, and bounding every pose would cost more than it saves.
         if (state.bounds == null && model.primitives().size() == 1 && model.primitives().get(0).skinIndex() >= 0) return Coverage.INSIDE;
         clip.set(RenderSystem.getProjectionMatrix()).mul(modelView);
         Coverage result = test(clip, state.box(model));

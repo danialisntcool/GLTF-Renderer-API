@@ -67,7 +67,7 @@ final class GltfGpuAnimationSmoke {
             var left = model.renderState(me.danialisntcool.gltfapi.api.client.GltfRenderOptions.DEFAULT.withAnimation("Move", 0));
             var right = model.renderState(me.danialisntcool.gltfapi.api.client.GltfRenderOptions.DEFAULT.withAnimation("Move", 0.999f));
             float[] header = new float[32];
-            GltfNativeBatch.pack(new Matrix4f().scale(0.2f), 0, 0, header, new Matrix3f());
+            GltfInstances.pack(new Matrix4f().scale(0.2f), 0, 0, header, new Matrix3f());
             header[19] = GltfPoseBuffer.append(palettes, model, left, primitive);
             headers.addElements(0, header);
             header[28] = header[29] = 240;

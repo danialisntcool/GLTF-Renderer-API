@@ -1,15 +1,17 @@
 {
   "homepage": "https://www.curseforge.com/minecraft/mc-mods/gltf-renderer-api",
   "promos": {
-    "1.20.1-latest": "2.0.0",
-    "1.20.1-recommended": "2.0.0",
-    "1.21.1-latest": "2.0.0",
-    "1.21.1-recommended": "2.0.0"
+    "1.20.1-latest": "2.1.0",
+    "1.20.1-recommended": "2.1.0",
+    "1.21.1-latest": "2.1.0",
+    "1.21.1-recommended": "2.1.0"
   },
   "1.20.1": {
+    "2.1.0": "Models with many parts and crowds under shader packs draw much faster. Fixes for rotated blocks, leashes and damaged model files.",
     "2.0.0": "Dedicated server support, animation layers, material overrides, texture streaming, level of detail and developer tools."
   },
   "1.21.1": {
+    "2.1.0": "Models with many parts and crowds under shader packs draw much faster. Iris and Sodium are supported. Fixes for rotated blocks and damaged model files.",
     "2.0.0": "Dedicated server support, animation layers, material overrides, texture streaming, level of detail and developer tools."
   }
 }

@@ -14,14 +14,6 @@ public final class GltfVertexFormats {
             2, VertexFormatElement.Type.FLOAT, VertexFormatElement.Usage.UV, 4);
     private static final VertexFormatElement WEIGHTS = new VertexFormatElement(
             3, VertexFormatElement.Type.FLOAT, VertexFormatElement.Usage.UV, 4);
-    private static final VertexFormatElement MORPH_POSITION_0 = genericVector(4);
-    private static final VertexFormatElement MORPH_POSITION_1 = genericVector(5);
-    private static final VertexFormatElement MORPH_POSITION_2 = genericVector(6);
-    private static final VertexFormatElement MORPH_POSITION_3 = genericVector(7);
-    private static final VertexFormatElement MORPH_NORMAL_0 = genericVector(8);
-    private static final VertexFormatElement MORPH_NORMAL_1 = genericVector(9);
-    private static final VertexFormatElement MORPH_NORMAL_2 = genericVector(10);
-    private static final VertexFormatElement MORPH_NORMAL_3 = genericVector(11);
 
     public static final VertexFormat MODEL = new VertexFormat(ImmutableMap.<String, VertexFormatElement>builder()
             .put("Position", DefaultVertexFormat.ELEMENT_POSITION)
@@ -88,31 +80,6 @@ public final class GltfVertexFormats {
             .put("Joints", JOINTS)
             .put("Weights", WEIGHTS)
             .build());
-
-    /** Legacy four-target layout. Native rendering now fetches morph data from a separate texture. */
-    @Deprecated
-    public static final VertexFormat MORPHED_MODEL = new VertexFormat(ImmutableMap.<String, VertexFormatElement>builder()
-            .put("Position", DefaultVertexFormat.ELEMENT_POSITION)
-            .put("UV0", DefaultVertexFormat.ELEMENT_UV0)
-            .put("UV1", UV1)
-            .put("Color", DefaultVertexFormat.ELEMENT_COLOR)
-            .put("Normal", DefaultVertexFormat.ELEMENT_NORMAL)
-            .put("Padding", DefaultVertexFormat.ELEMENT_PADDING)
-            .put("Joints", JOINTS)
-            .put("Weights", WEIGHTS)
-            .put("MorphPosition0", MORPH_POSITION_0)
-            .put("MorphPosition1", MORPH_POSITION_1)
-            .put("MorphPosition2", MORPH_POSITION_2)
-            .put("MorphPosition3", MORPH_POSITION_3)
-            .put("MorphNormal0", MORPH_NORMAL_0)
-            .put("MorphNormal1", MORPH_NORMAL_1)
-            .put("MorphNormal2", MORPH_NORMAL_2)
-            .put("MorphNormal3", MORPH_NORMAL_3)
-            .build());
-
-    private static VertexFormatElement genericVector(int index) {
-        return new VertexFormatElement(index, VertexFormatElement.Type.FLOAT, VertexFormatElement.Usage.UV, 3);
-    }
 
     private GltfVertexFormats() {
     }

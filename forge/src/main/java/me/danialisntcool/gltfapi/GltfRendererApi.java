@@ -24,7 +24,6 @@ public final class GltfRendererApi {
     public GltfRendererApi(FMLJavaModLoadingContext context) {
         CrashReportCallables.registerCrashCallable("glTF Renderer API Support", () -> SUPPORT_URL);
         LOGGER.info("Initializing {} {}. Support: {}", ModMetadata.MOD_NAME, ModMetadata.MOD_VERSION, SUPPORT_URL);
-        // Versions with the same content can play together, so the server list should not mark them as incompatible.
         ModLoadingContext.get().registerExtensionPoint(IExtensionPoint.DisplayTest.class,
                 () -> new IExtensionPoint.DisplayTest(() -> ModMetadata.MOD_VERSION, (remote, fromServer) -> true));
         IEventBus modEventBus = context.getModEventBus();

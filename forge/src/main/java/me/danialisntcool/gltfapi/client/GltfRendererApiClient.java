@@ -128,7 +128,6 @@ public final class GltfRendererApiClient {
             }
         }
 
-        // Runs last, so models that other mods submit in the same stage are part of it.
         @SubscribeEvent(priority = EventPriority.LOWEST)
         public static void endStage(RenderLevelStageEvent event) {
             Stage stage = event.getStage();

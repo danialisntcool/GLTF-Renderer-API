@@ -38,7 +38,7 @@ public final class GltfShaderMaterialSmoke {
                     generated.releaseId();
                 }
             }
-            verifyOculus(texture, normalPixel, specularPixel);
+            verifyShaderMod(texture, normalPixel, specularPixel);
             if (GL11.glGetError() != GL11.GL_NO_ERROR) throw new IllegalStateException("Shader material upload GL error");
             System.out.println("Shader material GPU regression passed: normal/specular channel encoding, mipmaps and preserved glTF filtering");
         } finally {
@@ -87,15 +87,17 @@ public final class GltfShaderMaterialSmoke {
         }
     }
 
-    private static void verifyOculus(AbstractTexture texture, int normal, int specular) throws Exception {
-        String path = System.getenv("GLTF_OCULUS_TEST_JAR");
+    private static void verifyShaderMod(AbstractTexture texture, int normal, int specular) throws Exception {
+        String name = me.danialisntcool.gltfapi.client.platform.Platform.SHADER_MOD_NAME;
+        String path = System.getenv("GLTF_" + name.toUpperCase(java.util.Locale.ROOT) + "_TEST_JAR");
         if (path == null || path.isBlank()) return;
         try (var classLoader = new java.net.URLClassLoader(new java.net.URL[]{java.nio.file.Path.of(path).toUri().toURL()},
                 GltfShaderMaterialSmoke.class.getClassLoader())) {
             GltfShaderMaterialTextures.register(classLoader);
-            Class<?> registry = classLoader.loadClass("net.irisshaders.iris.texture.pbr.loader.PBRTextureLoaderRegistry");
-            Class<?> loaderType = classLoader.loadClass("net.irisshaders.iris.texture.pbr.loader.PBRTextureLoader");
-            Class<?> consumerType = classLoader.loadClass("net.irisshaders.iris.texture.pbr.loader.PBRTextureLoader$PBRTextureConsumer");
+            String loaderName = "net.irisshaders.iris." + (name.equals("Iris") ? "" : "texture.") + "pbr.loader.PBRTextureLoader";
+            Class<?> registry = classLoader.loadClass(loaderName + "Registry");
+            Class<?> loaderType = classLoader.loadClass(loaderName);
+            Class<?> consumerType = classLoader.loadClass(loaderName + "$PBRTextureConsumer");
             Object loader = registry.getMethod("getLoader", Class.class)
                     .invoke(registry.getField("INSTANCE").get(null), texture.getClass());
             AbstractTexture[] maps = new AbstractTexture[2];
@@ -110,14 +112,14 @@ public final class GltfShaderMaterialSmoke {
                         consumerType).invoke(loader, texture, null, consumer);
                 try (NativeImage image = new NativeImage(16, 16, false)) {
                     for (int index = 0; index < maps.length; index++) {
-                        if (maps[index] == null) throw new IllegalStateException("Oculus did not receive the generated material map");
+                        if (maps[index] == null) throw new IllegalStateException(name + " did not receive the generated material map");
                         maps[index].bind();
                         image.downloadTexture(0, false);
                         if (image.getPixelRGBA(0, 0) != (index == 0 ? normal : specular))
-                            throw new IllegalStateException("Oculus received the wrong generated material texture");
+                            throw new IllegalStateException(name + " received the wrong generated material texture");
                     }
                 }
-                System.out.println("Oculus 1.8.0 material bridge regression passed: actual loader registry and both GPU maps delivered");
+                System.out.println(name + " material bridge regression passed: actual loader registry and both GPU maps delivered");
             } finally {
                 for (AbstractTexture map : maps) if (map != null) { map.close(); map.releaseId(); }
             }

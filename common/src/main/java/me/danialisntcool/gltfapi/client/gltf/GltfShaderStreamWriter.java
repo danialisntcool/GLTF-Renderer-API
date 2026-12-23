@@ -58,7 +58,7 @@ final class GltfShaderStreamWriter {
                           int[] indices, boolean sorted, boolean mirrored) {
         int layout = ACCESS.get(builder.getClass()).layout(builder);
         if (layout == 0) {
-            if (ACCESS.get(builder.getClass()).format == null) GltfShaderPackCompat.missing("bulk vertex writing", builder.getClass().getName());
+            if (PackLayout.WRITES_BULK && ACCESS.get(builder.getClass()).format == null) GltfShaderPackCompat.missing("bulk vertex writing", builder.getClass().getName());
             return false;
         }
         if (layout == 1) {
@@ -206,7 +206,6 @@ final class GltfShaderStreamWriter {
         if (authored) writeAuthoredTangents(result, indices, first, count, geometry, linear);
     }
 
-    // The generated normal map uses the base color UVs, so both maps must read the same set.
     static boolean usesAuthoredTangents(GltfPrimitive primitive, GltfDeformedGeometry geometry) {
         GltfMaterial material = primitive.material();
         return geometry.tangents() != null && material.normalTexture() != null

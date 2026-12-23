@@ -36,6 +36,7 @@ public final class GltfPersistentStreamSmoke {
             RenderSystem.disableCull();
             RenderSystem.disableBlend();
             for (int pass = 0; pass < 9; pass++) {
+                nextFrame();
                 long reserved = GltfPersistentStream.allocatedBytes();
                 if (pass == 0) allocated.setLong(null, ModMetadata.GPU_STREAM_CACHE_BYTES);
                 if (pass == 8) disabled.setBoolean(null, true);
@@ -68,6 +69,11 @@ public final class GltfPersistentStreamSmoke {
             throw new IllegalStateException("Automatic streaming retained mapped allocations after close");
     }
 
+    static void nextFrame() {
+        GltfFrame.begin();
+        GltfPersistentStream.beginFrame();
+    }
+
     public static void verify() {
         if (!GltfPersistentStream.supported()) {
             System.out.println("Persistent streaming unavailable on this context; standard upload fallback remains enabled");
@@ -85,6 +91,7 @@ public final class GltfPersistentStreamSmoke {
                     .putFloat(4).putFloat(5).putFloat(6).putFloat(7).putFloat(8).putFloat(9).flip().position(4);
             var indices = stack.ints(99, 0, 1, 2).position(1);
             for (int pass = 0; pass < 7; pass++) {
+                nextFrame();
                 if (!stream.upload(vertices, indices)) throw new IllegalStateException("Persistent slots did not retire");
                 if (vertices.position() != 4 || indices.position() != 1
                         || GL11.glGetInteger(GL30.GL_VERTEX_ARRAY_BINDING) != sentinelVao
@@ -105,6 +112,17 @@ public final class GltfPersistentStreamSmoke {
                 GlStateManager._glBindVertexArray(sentinelVao);
                 GlStateManager._glBindBuffer(GL15.GL_ARRAY_BUFFER, sentinelBuffer);
             }
+            long small = stream.storageBytes();
+            if (small > 3 * 8192) throw new IllegalStateException("One upload per frame keeps " + small + " bytes reserved");
+            int uploads = 0;
+            while (uploads < 100 && stream.upload(vertices, indices)) {
+                stream.submitted();
+                uploads++;
+            }
+            if (uploads < 5 || uploads > 8) throw new IllegalStateException(uploads + " uploads in one frame, so the graphics card could still read one that was overwritten");
+            nextFrame();
+            GL11.glFinish();
+            nextFrame();
             var larger = MemoryUtil.memAlloc(8196);
             try {
                 larger.position(4);
@@ -115,7 +133,7 @@ public final class GltfPersistentStreamSmoke {
             } finally { MemoryUtil.memFree(larger); }
             if (stream.storageBytes() <= 0 || GL11.glGetError() != GL11.GL_NO_ERROR)
                 throw new IllegalStateException("Persistent streaming validation failed");
-            System.out.println("Persistent streaming GPU regression passed: consumed offsets, three-slot reuse, fences and caller state");
+            System.out.println("Persistent streaming GPU regression passed: consumed offsets, slot reuse, one fence per frame and caller state");
         } finally {
             GlStateManager._glBindVertexArray(0);
             GlStateManager._glBindBuffer(GL15.GL_ARRAY_BUFFER, 0);

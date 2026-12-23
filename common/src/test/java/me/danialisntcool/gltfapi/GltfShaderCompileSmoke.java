@@ -82,6 +82,8 @@ public final class GltfShaderCompileSmoke {
                 me.danialisntcool.gltfapi.client.gltf.GltfSurfaceSmoke.verify();
                 me.danialisntcool.gltfapi.client.gltf.GltfFallbackSmoke.verify();
                 me.danialisntcool.gltfapi.client.gltf.GltfDrawPathSmoke.verify();
+                me.danialisntcool.gltfapi.client.gltf.GltfPartMergeSmoke.verify();
+                me.danialisntcool.gltfapi.client.gltf.GltfPackInstancingSmoke.verify();
                 me.danialisntcool.gltfapi.client.gltf.GltfLayeredMaterialSmoke.verify();
                 me.danialisntcool.gltfapi.client.gltf.GltfVisibilitySmoke.verify();
                 me.danialisntcool.gltfapi.client.gltf.GltfDeveloperSmoke.verify();

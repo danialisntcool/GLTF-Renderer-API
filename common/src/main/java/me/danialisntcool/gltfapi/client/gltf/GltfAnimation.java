@@ -9,11 +9,16 @@ import java.util.List;
 
 record GltfAnimation(String name, float duration, List<Channel> channels) {
     GltfAnimation {
-        channels = List.copyOf(channels);
+        var timelines = new java.util.IdentityHashMap<float[], List<Channel>>();
+        var order = new java.util.ArrayList<List<Channel>>();
+        for (Channel channel : channels) timelines.computeIfAbsent(channel.times, ignored -> {
+            order.add(new java.util.ArrayList<>());
+            return order.get(order.size() - 1);
+        }).add(channel);
+        channels = order.stream().flatMap(List::stream).toList();
     }
 
     GltfAnimationClip timing() {
-        // Multiple channels can share the same input sampler.
         var timelines = new HashSet<float[]>();
         int size = 0;
         for (Channel channel : channels) {
@@ -33,32 +38,53 @@ record GltfAnimation(String name, float duration, List<Channel> channels) {
         return new GltfAnimationClip(duration, count == keys.length ? keys : Arrays.copyOf(keys, count));
     }
 
-    void apply(float requestedTime, GltfNode.NodePose[] poses) {
+    void apply(float requestedTime, GltfPoseWorkspace poses) {
         float time = duration > 0.0F && Float.isFinite(requestedTime) ? requestedTime % duration : 0.0F;
         if (time < 0.0F) {
             time += duration;
         }
-        float[] sample = new float[4];
-        Quaternionf endRotation = new Quaternionf();
-        for (Channel channel : channels) {
-            channel.apply(time, poses[channel.node()], sample, endRotation);
+        var cursor = new Cursor();
+        for (Channel channel : channels) channel.apply(time, poses.move(channel.node()), cursor);
+    }
+
+    static final class Cursor {
+        private final float[] sample = new float[4];
+        private final Quaternionf rotation = new Quaternionf();
+        private float[] times;
+        private float time;
+        private int key;
+        private int next;
+        private float span;
+        private float amount;
+
+        private void seek(float[] times, float time) {
+            if (this.times == times && this.time == time) return;
+            this.times = times;
+            this.time = time;
+            int low = 0, high = times.length - 1;
+            while (low < high) {
+                int middle = (low + high + 1) >>> 1;
+                if (times[middle] <= time) low = middle; else high = middle - 1;
+            }
+            key = low;
+            next = Math.min(low + 1, times.length - 1);
+            span = times[next] - times[key];
+            amount = key == next || time <= times[key] ? 0 : (time - times[key]) / span;
         }
     }
 
     record Channel(int node, Path path, int components, Interpolation interpolation, float[] times, float[] values) {
-        void apply(float time, GltfNode.NodePose pose, float[] sample, Quaternionf endRotation) {
-            int key = interval(time);
-            int next = Math.min(key + 1, times.length - 1);
-            float span = times[next] - times[key];
-            float amount = key == next || time <= times[key] || interpolation == Interpolation.STEP
-                    ? 0.0F : (time - times[key]) / span;
+        void apply(float time, GltfNode.NodePose pose, Cursor cursor) {
+            cursor.seek(times, time);
+            int key = cursor.key, next = cursor.next;
+            float span = cursor.span, amount = interpolation == Interpolation.STEP ? 0 : cursor.amount;
+            float[] sample = cursor.sample;
             if (path == Path.ROTATION && interpolation != Interpolation.CUBICSPLINE) {
                 int first = key * components;
                 Quaternionf target = pose.rotation().set(values[first], values[first + 1], values[first + 2], values[first + 3]);
                 if (amount != 0.0F) {
                     int second = next * components;
-                    endRotation.set(values[second], values[second + 1], values[second + 2], values[second + 3]);
-                    target.slerp(endRotation, amount);
+                    target.slerp(cursor.rotation.set(values[second], values[second + 1], values[second + 2], values[second + 3]), amount);
                 }
                 target.normalize();
                 return;
@@ -78,20 +104,6 @@ record GltfAnimation(String name, float duration, List<Channel> channels) {
                 case SCALE -> pose.scale().set(sample[0], sample[1], sample[2]);
                 case WEIGHTS -> { }
             }
-        }
-
-        private int interval(float time) {
-            int low = 0;
-            int high = times.length - 1;
-            while (low < high) {
-                int middle = (low + high + 1) >>> 1;
-                if (times[middle] <= time) {
-                    low = middle;
-                } else {
-                    high = middle - 1;
-                }
-            }
-            return low;
         }
 
         private void linear(int firstKey, int secondKey, float amount, float[] result) {

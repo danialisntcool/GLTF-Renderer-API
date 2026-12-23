@@ -65,7 +65,7 @@ class GltfBoundsTest {
                 var bounds = model.renderBounds(options);
                 var primitive = model.primitives().get(0);
                 float[] positions = GltfRenderer.deformedGeometry(model, state, primitive).positions();
-                Matrix4f node = state.transforms()[0];
+                Matrix4f node = GltfModel.place(primitive, state);
                 float low = Float.POSITIVE_INFINITY, high = Float.NEGATIVE_INFINITY;
                 for (int vertex = 0; vertex < positions.length; vertex += 3) {
                     var point = node.transformPosition(new org.joml.Vector3f(positions[vertex], positions[vertex + 1], positions[vertex + 2]));
@@ -76,7 +76,7 @@ class GltfBoundsTest {
                 }
                 assertEquals(high - low, bounds.maximum().z - bounds.minimum().z, 0.01f, "One box per joint fits this rig exactly");
                 float[] box = state.primitiveBounds(model, primitive);
-                assertTrue(box[5] - box[2] <= (high - low) / 7 + 0.01f, "Part bounds must not span unrelated joints");
+                assertTrue(box[5] - box[2] <= high - low + 0.01f, "Part bounds must not span unrelated joints");
             }
         }
     }

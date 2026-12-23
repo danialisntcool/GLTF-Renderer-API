@@ -45,7 +45,6 @@ final class GltfMaterialBaker {
                 if (map == null) continue;
                 if (i != 0 && map.textureCoordinate() != (color == null ? 0 : color.textureCoordinate())) {
                     GltfShaderMaterialTextures.warn("Shader map uses a different UV set, retaining its factor", null);
-                    // Without its map the factor would light up the whole part.
                     if (i == EMISSIVE) emits = false;
                     continue;
                 }

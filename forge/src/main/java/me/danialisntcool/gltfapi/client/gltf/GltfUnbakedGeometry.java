@@ -1,5 +1,7 @@
 package me.danialisntcool.gltfapi.client.gltf;
 
+import org.joml.Matrix4f;
+import com.mojang.math.Transformation;
 import net.minecraft.client.renderer.block.model.BakedQuad;
 import net.minecraft.client.renderer.block.model.ItemOverrides;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
@@ -30,25 +32,30 @@ public record GltfUnbakedGeometry(ResourceLocation model, String texture, boolea
                            ItemOverrides overrides, ResourceLocation modelLocation) {
         TextureAtlasSprite sprite = spriteGetter.apply(context.hasMaterial(texture) ? context.getMaterial(texture)
                 : new GltfModelJson(model, texture, shade).directTexture());
-        List<BakedQuad> quads = collect(sprite, shade, output -> GltfBakedGeometry.bake(model,
-                context.getRootTransform().compose(modelState.getRotation()).getMatrix(), sprite, output));
         Map<Direction, List<BakedQuad>> culled = new EnumMap<>(Direction.class);
-        for (Direction direction : Direction.values()) culled.put(direction, List.of());
+        for (Direction direction : Direction.values()) culled.put(direction, new ArrayList<>());
+        List<BakedQuad> quads = collect(sprite, shade, culled, output -> GltfBakedGeometry.bake(model, placement(modelState, context.getRootTransform()), sprite, output));
         RenderTypeGroup renderTypes = context.getRenderTypeHint() == null
                 ? RenderTypeGroup.EMPTY : context.getRenderType(context.getRenderTypeHint());
         return new SimpleBakedModel(quads, culled, context.useAmbientOcclusion(), context.useBlockLight(), context.isGui3d(),
                 sprite, context.getTransforms(), overrides, renderTypes);
     }
 
-    static List<BakedQuad> collect(TextureAtlasSprite sprite, boolean shade, Consumer<GltfBakedGeometry.Quads> source) {
+    static Matrix4f placement(ModelState state, Transformation root) {
+        return state.getRotation().blockCenterToCorner().compose(root).getMatrix();
+    }
+
+    static List<BakedQuad> collect(TextureAtlasSprite sprite, boolean shade, Map<Direction, List<BakedQuad>> culled, Consumer<GltfBakedGeometry.Quads> source) {
+        Direction[] hidden = new Direction[1];
         List<BakedQuad> quads = new ArrayList<>();
-        QuadBakingVertexConsumer consumer = new QuadBakingVertexConsumer(quads::add);
+        QuadBakingVertexConsumer consumer = new QuadBakingVertexConsumer(quad -> (hidden[0] == null ? quads : culled.get(hidden[0])).add(quad));
         consumer.setSprite(sprite);
         consumer.setShade(shade);
         consumer.setHasAmbientOcclusion(true);
         source.accept(new GltfBakedGeometry.Quads() {
             @Override
-            public void begin(Direction direction) {
+            public void begin(Direction direction, Direction hiddenBehind) {
+                hidden[0] = hiddenBehind;
                 consumer.setDirection(direction);
             }
 

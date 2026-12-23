@@ -180,7 +180,6 @@ final class KtxImage implements AutoCloseable {
         };
     }
 
-    // Missing channels read as 0 and alpha as 1, as OpenGL defines it. The caller frees the result.
     ByteBuffer expanded(int level) throws IOException {
         int channels = channels(), pixels = Math.max(1, width() >> level) * Math.max(1, height() >> level);
         ByteBuffer source = level(level, (long) pixels * channels), result = MemoryUtil.memAlloc(pixels * 4);

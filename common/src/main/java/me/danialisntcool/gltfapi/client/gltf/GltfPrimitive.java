@@ -45,6 +45,12 @@ public final class GltfPrimitive implements AutoCloseable {
     private final Vector3f[] morphMaximum;
     private final BitSet activeJoints;
     private final float[] jointBoxes;
+    private final int placeNode;
+    private net.minecraft.client.renderer.RenderType compatibleType;
+    private long compatibleFrame = -1;
+    private boolean compatibleShadow;
+    private final boolean singleJoint;
+    private final GltfPrimitive variantOwner;
     private final GltfPrimitive owner;
     private final GltfPrimitive materialOwner;
     private final GltfPrimitive shaderVertexOwner;
@@ -55,6 +61,7 @@ public final class GltfPrimitive implements AutoCloseable {
     private int[] sortedIndices;
     private final float[] compatibleUvs;
     private GltfTriangleSorter triangleSorter;
+    private boolean merged;
 
     public GltfPrimitive(float[] positions, float[] normals, float[] textureCoordinates,
                          float[] secondaryTextureCoordinates, float[] colors,
@@ -73,6 +80,29 @@ public final class GltfPrimitive implements AutoCloseable {
                   float[][] morphTangents, int[] indices, GltfMaterial material,
                   Matrix4f transform, int nodeIndex, int skinIndex,
                   List<Matrix4f> instances) {
+        this(positions, normals, textureCoordinates, secondaryTextureCoordinates, additionalUvs, tangents, colors, joints, weights,
+                morphPositions, morphNormals, morphTangents, indices, material, transform, nodeIndex, skinIndex, instances,
+                skinIndex < 0 || spreads(instances) ? nodeIndex : -1, null, false);
+    }
+
+    GltfPrimitive(float[] positions, float[] normals, float[] textureCoordinates,
+                  float[] secondaryTextureCoordinates, float[][] additionalUvs, float[] tangents, float[] colors,
+                  float[] joints, float[] weights, float[][] morphPositions, float[][] morphNormals,
+                  float[][] morphTangents, int[] indices, GltfPrimitive first, int skinIndex, int placeNode) {
+        this(positions, normals, textureCoordinates, secondaryTextureCoordinates, additionalUvs, tangents, colors, joints, weights,
+                morphPositions, morphNormals, morphTangents, indices, first.material, first.transform, first.nodeIndex, skinIndex,
+                List.of(new Matrix4f()), placeNode, first.variantOwner, first.skinIndex < 0 && skinIndex >= 0);
+    }
+
+    private GltfPrimitive(float[] positions, float[] normals, float[] textureCoordinates,
+                          float[] secondaryTextureCoordinates, float[][] additionalUvs, float[] tangents, float[] colors,
+                          float[] joints, float[] weights, float[][] morphPositions, float[][] morphNormals,
+                          float[][] morphTangents, int[] indices, GltfMaterial material,
+                          Matrix4f transform, int nodeIndex, int skinIndex,
+                          List<Matrix4f> instances, int placeNode, GltfPrimitive variantOwner, boolean singleJoint) {
+        this.placeNode = placeNode;
+        this.singleJoint = singleJoint;
+        this.variantOwner = variantOwner == null ? this : variantOwner;
         this.additionalUvs = additionalUvs;
         this.tangents = tangents;
         this.morphTangents = morphTangents;
@@ -167,6 +197,9 @@ public final class GltfPrimitive implements AutoCloseable {
         nodeIndex = node;
         skinIndex = skin;
         this.instances = instances;
+        placeNode = node == source.nodeIndex ? source.placeNode : skin < 0 || spreads(instances) ? node : -1;
+        singleJoint = owner.singleJoint;
+        variantOwner = owner.variantOwner;
         positions = owner.positions;
         normals = owner.normals;
         baseGeometry = owner.baseGeometry;
@@ -222,6 +255,17 @@ public final class GltfPrimitive implements AutoCloseable {
 
     GltfPrimitive materialOwner() {
         return materialOwner;
+    }
+
+    // Looking the material up hashes all of its values, so every copy in a frame shares one lookup.
+    net.minecraft.client.renderer.RenderType compatibleType(boolean shadowPass) {
+        if (materialOwner != this) return materialOwner.compatibleType(shadowPass);
+        if (compatibleFrame != GltfFrame.index() || compatibleShadow != shadowPass) {
+            compatibleType = GltfRenderer.compatibleRenderType(material, shadowPass);
+            compatibleFrame = GltfFrame.index();
+            compatibleShadow = shadowPass;
+        }
+        return compatibleType;
     }
 
     GltfPrimitive poseSource() {
@@ -347,6 +391,31 @@ public final class GltfPrimitive implements AutoCloseable {
         return skinIndex;
     }
 
+    private static boolean spreads(List<Matrix4f> instances) {
+        for (Matrix4f instance : instances) if ((instance.properties() & Matrix4f.PROPERTY_IDENTITY) == 0) return true;
+        return false;
+    }
+
+    int placeNode() {
+        return placeNode;
+    }
+
+    boolean singleJoint() {
+        return singleJoint;
+    }
+
+    boolean joined() {
+        return variantOwner != owner;
+    }
+
+    GltfPrimitive variantOwner() {
+        return variantOwner;
+    }
+
+    int skinMode() {
+        return skinIndex < 0 ? 0 : singleJoint ? 2 : 1;
+    }
+
     int morphTargetCount() {
         return morphPositions.length;
     }
@@ -421,8 +490,17 @@ public final class GltfPrimitive implements AutoCloseable {
         return instances;
     }
 
+    void uploadLater() {
+        owner.merged = true;
+    }
+
+    boolean uploaded() {
+        return vertexBuffer != null;
+    }
+
     void upload() {
         if (owner != this) return;
+        merged = false;
         RenderSystem.assertOnRenderThreadOrInit();
         close();
         vertexBuffer = buildVertexBuffer(indices);
@@ -430,7 +508,7 @@ public final class GltfPrimitive implements AutoCloseable {
     }
 
     private GltfGpuBuffer buildVertexBuffer(int[] orderedIndices) {
-        VertexFormat format = skinIndex >= 0 ? GltfVertexFormats.SKINNED_MODEL : GltfVertexFormats.MODEL;
+        VertexFormat format = skinMode() == 1 ? GltfVertexFormats.SKINNED_MODEL : GltfVertexFormats.MODEL;
         int vertexCount = positions.length / 3;
         long bytes = (long) vertexCount * format.getVertexSize();
         if (bytes > Integer.MAX_VALUE) throw new GltfLoadException("Vertex buffer exceeds the upload limit");
@@ -445,13 +523,14 @@ public final class GltfPrimitive implements AutoCloseable {
                 if (colors == null) data.putInt(-1);
                 else for (int channel = 0; channel < 4; channel++) data.put((byte) Math.round(net.minecraft.util.Mth.clamp(colors[rgba + channel], 0, 1) * 255));
                 for (int axis = 0; axis < 3; axis++) data.put((byte) Math.round(net.minecraft.util.Mth.clamp(normals[xyz + axis], -1, 1) * 127));
-                data.put((byte) 0);
-                if (skinIndex >= 0) {
+                data.put(singleJoint ? (byte) joints[rgba] : 0);
+                if (skinMode() == 1) {
                     for (int j = 0; j < 4; j++) data.putFloat(joints[rgba + j]);
                     for (int j = 0; j < 4; j++) data.putFloat(weights[rgba + j]);
                 }
             }
             buffer = new GltfGpuBuffer(format, data.flip(), orderedIndices);
+            if (singleJoint) buffer.attachJoints();
         } finally {
             MemoryUtil.memFree(data);
         }
@@ -502,6 +581,7 @@ public final class GltfPrimitive implements AutoCloseable {
 
     GltfGpuBuffer vertexBuffer() {
         if (owner != this) return owner.vertexBuffer();
+        if (vertexBuffer == null && merged) vertexBuffer = buildVertexBuffer(indices);
         if (vertexBuffer == null || vertexBuffer.isInvalid()) {
             throw new IllegalStateException("glTF primitive has not been uploaded to the GPU | Support: "
                     + GltfRendererApi.SUPPORT_URL);
@@ -516,6 +596,7 @@ public final class GltfPrimitive implements AutoCloseable {
 
     GltfGpuBuffer sortedVertexBuffer(int[] orderedIndices) {
         if (owner != this) return owner.sortedVertexBuffer(orderedIndices);
+        if (vertexBuffer == null) vertexBuffer();
         if (!Arrays.equals(sortedIndices, orderedIndices)) {
             vertexBuffer.updateIndices(orderedIndices);
             if (sortedIndices == null || sortedIndices.length != orderedIndices.length) {
@@ -536,6 +617,7 @@ public final class GltfPrimitive implements AutoCloseable {
             vertexBuffer.close();
             vertexBuffer = null;
         }
+        merged = false;
         sortedIndices = null;
         mirroredIndices = null;
         triangleSorter = null;

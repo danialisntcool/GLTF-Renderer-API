@@ -4,9 +4,9 @@ import com.mojang.blaze3d.vertex.DefaultVertexFormat;
 import com.mojang.blaze3d.vertex.VertexFormat;
 import com.mojang.blaze3d.vertex.VertexFormatElement;
 
-// The entity layout that Oculus writes for shader packs, 56 bytes per vertex.
 public final class PackLayout {
     public static final int STRIDE = 56;
+    public static final boolean WRITES_BULK = true;
 
     private PackLayout() {
     }

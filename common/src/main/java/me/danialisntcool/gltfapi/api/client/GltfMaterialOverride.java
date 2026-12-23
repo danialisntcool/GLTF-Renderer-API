@@ -13,7 +13,6 @@ import java.util.Objects;
 // Order: replacement material, extensions, textures, tint, emissive factors.
 public record GltfMaterialOverride(GltfMaterial replacement, Map<Slot, ResourceLocation> textures,
                                    Color tint, Color emissive, GltfMaterialExtensions extensions) {
-    // Layer slots take effect when the material enables that layer.
     public enum Slot { BASE_COLOR, METALLIC_ROUGHNESS, NORMAL, OCCLUSION, EMISSIVE,
         CLEARCOAT, CLEARCOAT_ROUGHNESS, CLEARCOAT_NORMAL, TRANSMISSION, THICKNESS,
         SHEEN_COLOR, SHEEN_ROUGHNESS, SPECULAR, SPECULAR_COLOR }

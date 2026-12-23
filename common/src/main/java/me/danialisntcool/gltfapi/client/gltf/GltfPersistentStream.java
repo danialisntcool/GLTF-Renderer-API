@@ -20,9 +20,14 @@ final class GltfPersistentStream implements AutoCloseable {
     private static GLCapabilities context;
     private static boolean failed;
     private static long allocatedBytes;
-    private final Slot[] slots = new Slot[3];
+    private record Fence(long frame, long sync) {}
+
+    // One fence per frame. Setting one after every upload makes some drivers flush each time.
+    private static final java.util.ArrayDeque<Fence> FENCES = new java.util.ArrayDeque<>();
+    private static long finishedFrame = -1;
+    private static long usedFrame = -1;
+    private final Slot[] slots = new Slot[8];
     private final VertexFormat format;
-    private int cursor;
     private Slot active;
 
     GltfPersistentStream(VertexFormat format) {
@@ -42,6 +47,22 @@ final class GltfPersistentStream implements AutoCloseable {
         return !failed && (capabilities.OpenGL44 || capabilities.GL_ARB_buffer_storage)
                 && capabilities.glBufferStorage != 0 && capabilities.glMapBufferRange != 0
                 && capabilities.glFenceSync != 0 && capabilities.glClientWaitSync != 0;
+    }
+
+    static void beginFrame() {
+        if (usedFrame >= 0) {
+            long sync = GL32.glFenceSync(GL32.GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
+            if (sync == 0) throw new IllegalStateException("Could not protect persistent GPU uploads");
+            FENCES.addLast(new Fence(usedFrame, sync));
+            usedFrame = -1;
+        }
+        while (!FENCES.isEmpty()) {
+            int status = GL32.glClientWaitSync(FENCES.getFirst().sync, 0, 0);
+            if (status == GL32.GL_TIMEOUT_EXPIRED) return;
+            if (status == GL32.GL_WAIT_FAILED) throw new IllegalStateException("GPU upload fence failed");
+            GL32.glDeleteSync(FENCES.getFirst().sync);
+            finishedFrame = FENCES.removeFirst().frame;
+        }
     }
 
     static void disable(Throwable exception) {
@@ -77,32 +98,39 @@ final class GltfPersistentStream implements AutoCloseable {
         int previousVao = GL11.glGetInteger(GL30.GL_VERTEX_ARRAY_BINDING);
         int previousBuffer = GL11.glGetInteger(GL15.GL_ARRAY_BUFFER_BINDING);
         try {
-            for (int attempt = 0; attempt < slots.length; attempt++) {
-                int index = (cursor + attempt) % slots.length;
-                Slot slot = slots[index];
-                if (slot != null && !slot.ready()) continue;
-                boolean reused = slot != null;
-                if (slot == null || slot.vertexCapacity < vertices.remaining() || slot.indexCapacity < indexBytes) {
-                    if (slot != null) { slot.close(); slots[index] = null; }
-                    if (!fitsBudget(allocatedBytes, slotBytes, ModMetadata.GPU_STREAM_CACHE_BYTES)) continue;
-                    slot = new Slot(vertexCapacity, indexCapacity);
-                    slots[index] = slot;
-                    reused = false;
-                }
-                MemoryUtil.memCopy(MemoryUtil.memAddress(vertices), MemoryUtil.memAddress(slot.vertices), vertices.remaining());
-                if (indexBytes != 0)
-                    MemoryUtil.memCopy(MemoryUtil.memAddress(indices), MemoryUtil.memAddress(slot.indices), indexBytes);
-                active = slot;
-                cursor = (index + 1) % slots.length;
-                GltfRenderMetrics.upload(required);
-                if (reused) GltfRenderMetrics.reuse();
-                return true;
+            int index = freeSlot(vertices.remaining(), indexBytes);
+            if (index < 0) return false;
+            Slot slot = slots[index];
+            boolean reused = slot != null && slot.fits(vertices.remaining(), indexBytes);
+            if (!reused) {
+                if (slot != null) { slot.close(); slots[index] = null; }
+                if (!fitsBudget(allocatedBytes, slotBytes, ModMetadata.GPU_STREAM_CACHE_BYTES)) return false;
+                slots[index] = slot = new Slot(vertexCapacity, indexCapacity);
             }
-            return false;
+            MemoryUtil.memCopy(MemoryUtil.memAddress(vertices), MemoryUtil.memAddress(slot.vertices), vertices.remaining());
+            if (indexBytes != 0)
+                MemoryUtil.memCopy(MemoryUtil.memAddress(indices), MemoryUtil.memAddress(slot.indices), indexBytes);
+            active = slot;
+            GltfRenderMetrics.upload(required);
+            if (reused) GltfRenderMetrics.reuse();
+            return true;
         } finally {
             GlStateManager._glBindVertexArray(previousVao);
             GlStateManager._glBindBuffer(GL15.GL_ARRAY_BUFFER, previousBuffer);
         }
+    }
+
+    private int freeSlot(long vertexBytes, long indexBytes) {
+        int small = -1, empty = -1;
+        for (int index = 0; index < slots.length; index++) {
+            if (slots[index] == null) {
+                if (empty < 0) empty = index;
+            } else if (slots[index].frame <= finishedFrame) {
+                if (slots[index].fits(vertexBytes, indexBytes)) return index;
+                small = index;
+            }
+        }
+        return small >= 0 ? small : empty;
     }
 
     static int capacity(int bytes) {
@@ -123,10 +151,7 @@ final class GltfPersistentStream implements AutoCloseable {
     void submitted() {
         RenderSystem.assertOnRenderThreadOrInit();
         if (active == null) throw new IllegalStateException("No persistent upload is active");
-        long fence = GL32.glFenceSync(GL32.GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
-        if (fence == 0) throw new IllegalStateException("Could not protect persistent GPU upload");
-        if (active.fence != 0) GL32.glDeleteSync(active.fence);
-        active.fence = fence;
+        active.frame = usedFrame = GltfFrame.index();
     }
 
     long storageBytes() {
@@ -153,7 +178,7 @@ final class GltfPersistentStream implements AutoCloseable {
         private int indexBuffer;
         private ByteBuffer vertices;
         private ByteBuffer indices;
-        private long fence;
+        private long frame = -1;
         private boolean reserved;
 
         private Slot(int vertexCapacity, int indexCapacity) {
@@ -186,21 +211,12 @@ final class GltfPersistentStream implements AutoCloseable {
             return result.clear();
         }
 
-        private boolean ready() {
-            if (fence == 0) return true;
-            int result = GL32.glClientWaitSync(fence, 0, 0);
-            if (result == GL32.GL_ALREADY_SIGNALED || result == GL32.GL_CONDITION_SATISFIED) {
-                GL32.glDeleteSync(fence);
-                fence = 0;
-                return true;
-            }
-            if (result == GL32.GL_WAIT_FAILED) throw new IllegalStateException("GPU upload fence failed");
-            return false;
+        private boolean fits(long vertexBytes, long indexBytes) {
+            return vertexCapacity >= vertexBytes && indexCapacity >= indexBytes;
         }
 
         @Override
         public void close() {
-            if (fence != 0) { GL32.glDeleteSync(fence); fence = 0; }
             // On Linux vanilla empties a buffer before deleting it, which is an error for immutable storage.
             if (vertexBuffer != 0) { GL15.glDeleteBuffers(vertexBuffer); vertexBuffer = 0; }
             if (indexBuffer != 0) { GL15.glDeleteBuffers(indexBuffer); indexBuffer = 0; }

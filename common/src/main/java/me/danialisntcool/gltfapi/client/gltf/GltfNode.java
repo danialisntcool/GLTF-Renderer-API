@@ -34,12 +34,10 @@ record GltfNode(
             Matrix4f result = new Matrix4f(matrix);
             return rotationOffset == null ? result : result.rotate(rotationOffset);
         }
-        Matrix4f result = new Matrix4f().translation(pose == null ? translation : pose.translation())
-                .rotate(pose == null ? rotation : pose.rotation());
-        if (rotationOffset != null) {
-            result.rotate(rotationOffset);
-        }
-        return result.scale(pose == null ? scale : pose.scale());
+        Vector3f offset = pose == null ? translation : pose.translation(), size = pose == null ? scale : pose.scale();
+        Quaternionf turn = pose == null ? rotation : pose.rotation();
+        if (rotationOffset == null) return new Matrix4f().translationRotateScale(offset, turn, size);
+        return new Matrix4f().translationRotate(offset, turn).rotate(rotationOffset).scale(size);
     }
 
     NodePose pose() {
@@ -47,7 +45,15 @@ record GltfNode(
                 Arrays.copyOf(weights, weights.length));
     }
 
+    void rest(NodePose pose) {
+        pose.translation().set(translation);
+        pose.rotation().set(rotation);
+        pose.scale().set(scale);
+        System.arraycopy(weights, 0, pose.weights(), 0, weights.length);
+    }
+
     static int commonAncestor(List<GltfNode> nodes, int[] selected) {
+        if (selected.length == 1) return selected[0];
         java.util.BitSet shared = null;
         for (int node : selected) {
             java.util.BitSet path = new java.util.BitSet(nodes.size());

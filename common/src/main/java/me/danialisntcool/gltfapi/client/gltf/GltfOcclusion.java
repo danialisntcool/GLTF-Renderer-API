@@ -97,7 +97,6 @@ final class GltfOcclusion {
         private float far;
         private float near;
 
-        // Fails when a corner leaves the captured view, because that area is unknown.
         private boolean project(AABB box, double inflate) {
             float left = 1, bottom = 1, right = -1, top = -1, depth = 1;
             for (int bits = 0; bits < 8; bits++) {
@@ -214,7 +213,6 @@ final class GltfOcclusion {
         return quietFrames < IDLE_FRAMES || frame % PROBE_INTERVAL == 0;
     }
 
-    // Called before entities, so moving objects never act as occluders.
     static void capture(Matrix4f view, Matrix4f projection, Vec3 camera) {
         if (!wanted() || GltfRenderer.isOrthographic(projection)) return;
         Slot slot = RING[next];

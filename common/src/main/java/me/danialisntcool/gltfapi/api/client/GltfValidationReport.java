@@ -8,7 +8,6 @@ import java.util.Locale;
 public record GltfValidationReport(ResourceLocation model, boolean loads, List<Issue> issues, int omitted) {
     public enum Severity { ERROR, WARNING, INFO }
 
-    // The path is a JSON pointer into the glTF document. It is empty for the whole file.
     public record Issue(Severity severity, String path, String message, String fix) {
     }
 

@@ -32,7 +32,6 @@ public final class Vertices {
         target.vertex(x, y, z).color(color).normal(nx, ny, nz).endVertex();
     }
 
-    // Whole vertices in the layout of the builder.
     public static void bulk(BufferBuilder target, ByteBuffer data) {
         target.putBulkData(data);
     }

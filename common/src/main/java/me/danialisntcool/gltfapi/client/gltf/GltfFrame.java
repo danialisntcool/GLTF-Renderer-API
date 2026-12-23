@@ -39,7 +39,6 @@ public final class GltfFrame {
         return seconds;
     }
 
-    // Mirrors and portals draw with their own size inside one frame.
     static void viewportChanged() {
         viewportHeight = 0;
     }
@@ -55,7 +54,6 @@ public final class GltfFrame {
         return viewportHeight;
     }
 
-    // Infinite when the camera is inside the bounds.
     public static double projectedPixels(GltfBounds bounds, Matrix4f modelView) {
         return projectedPixels(bounds, modelView, RenderSystem.getProjectionMatrix(), viewportHeight());
     }

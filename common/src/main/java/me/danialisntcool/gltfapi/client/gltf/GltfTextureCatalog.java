@@ -7,7 +7,6 @@ import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
 
-/** One catalog per resource reload. Image equality includes the full encoded bytes. */
 final class GltfTextureCatalog {
     record Entry(ResourceLocation location, GltfEmbeddedTexture texture) {}
 
@@ -23,7 +22,6 @@ final class GltfTextureCatalog {
         this(Map.of(), Set.of());
     }
 
-    // A single-model reload keeps unchanged textures and never replaces one that another model uses.
     GltfTextureCatalog(Map<Source, ResourceLocation> existing, Set<ResourceLocation> occupied) {
         this.existing = existing;
         this.occupied = occupied;

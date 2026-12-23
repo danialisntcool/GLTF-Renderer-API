@@ -12,13 +12,10 @@ import java.util.function.BooleanSupplier;
 
 import static me.danialisntcool.gltfapi.api.client.GltfAnimationController.checkSeconds;
 
-/** Independent playback and state machine for one layer. Negative speed starts at the final key. */
 public final class GltfAnimationLayer {
-    // The key index is -1 for markers with a fixed time.
     private record Event(int key, float time, Runnable callback) {
         static final Comparator<Event> ORDER = Comparator.comparingDouble(Event::time);
 
-        // A key that the clip no longer has never fires.
         Event retimed(GltfAnimationClip clip) {
             return key < 0 ? this : new Event(key, key < clip.keyframeCount() ? clip.keyframeTime(key) : Float.NaN, callback);
         }
@@ -46,7 +43,9 @@ public final class GltfAnimationLayer {
         }
     }
 
+    private static final GltfAnimationClip NOTHING = new GltfAnimationClip(0);
     private Map<String, GltfAnimationClip> clips;
+    private final boolean clipsCanAppear;
     private final Map<String, State> states = new HashMap<>();
     private final Runnable invalidate;
     private final ArrayList<Track> outgoing = new ArrayList<>();
@@ -55,10 +54,12 @@ public final class GltfAnimationLayer {
     private double fadeDuration;
     private float weight = 1;
     private boolean paused;
+    private boolean additive;
     private GltfAnimationMask mask = GltfAnimationMask.ALL;
 
-    GltfAnimationLayer(Map<String, GltfAnimationClip> clips, Runnable invalidate) {
+    GltfAnimationLayer(Map<String, GltfAnimationClip> clips, boolean clipsCanAppear, Runnable invalidate) {
         this.clips = clips;
+        this.clipsCanAppear = clipsCanAppear;
         this.invalidate = invalidate;
     }
 
@@ -86,8 +87,9 @@ public final class GltfAnimationLayer {
         checkSpeed(speed);
         if (speed == 0) throw new IllegalArgumentException("A state needs a nonzero speed. Use speed(0) or paused(true) to hold it");
         GltfAnimationClip timing = clips.get(clip);
-        if (timing == null) throw new IllegalArgumentException("Unknown animation " + clip);
-        State state = new State(name, clip, timing, mode, speed);
+        if (timing == null && !clipsCanAppear) throw new IllegalArgumentException("Unknown animation " + clip);
+        State state = new State(name, clip, timing == null ? NOTHING : timing, mode, speed);
+        state.missing = timing == null;
         if (states.putIfAbsent(name, state) != null) throw new IllegalArgumentException("Duplicate state " + name);
         return this;
     }
@@ -98,7 +100,6 @@ public final class GltfAnimationLayer {
         return state;
     }
 
-    /** The first matching transition wins. Guards should only read gameplay state. */
     public GltfAnimationLayer transition(String from, String to, double fadeSeconds, BooleanSupplier guard) {
         checkSeconds(fadeSeconds);
         require(from).transitions.add(new Transition(require(to), fadeSeconds, Objects.requireNonNull(guard)));
@@ -124,16 +125,14 @@ public final class GltfAnimationLayer {
     }
 
     public GltfAnimationLayer onKeyframe(String name, int index, Runnable callback) {
-        return on(require(name), index, require(name).timing.keyframeTime(index), callback);
+        return on(require(name), index, require(name).missing ? Float.NaN : require(name).timing.keyframeTime(index), callback);
     }
 
-    /** A marker on the clip timeline. Outgoing tracks remain visual only during a crossfade. */
     public GltfAnimationLayer onEvent(String name, double seconds, Runnable callback) {
         checkSeconds(seconds);
         State state = require(name);
-        // Clip times are floats, so 0.7 seconds has to match a clip that lasts 0.7F.
         float time = (float) seconds;
-        if (time > state.timing.durationSeconds()) throw new IllegalArgumentException("Marker past clip duration");
+        if (!state.missing && time > state.timing.durationSeconds()) throw new IllegalArgumentException("Marker past clip duration");
         return on(state, -1, time, callback);
     }
 
@@ -147,7 +146,6 @@ public final class GltfAnimationLayer {
         return play(name, 0);
     }
 
-    /** Explicit play restarts the destination, even if it is already active. */
     public GltfAnimationLayer play(String name, double fadeSeconds) {
         change(require(name), fadeSeconds);
         return this;
@@ -164,7 +162,6 @@ public final class GltfAnimationLayer {
             outgoing.clear();
         } else {
             float mix = mix(0);
-            // Preserve the current blend if another transition interrupts this one.
             for (int i = outgoing.size() - 1; i >= 0; i--) {
                 Track track = outgoing.get(i);
                 track.weight *= 1 - mix;
@@ -200,6 +197,12 @@ public final class GltfAnimationLayer {
         return this;
     }
 
+    public GltfAnimationLayer additive(boolean value) {
+        additive = value;
+        invalidate.run();
+        return this;
+    }
+
     public GltfAnimationLayer paused(boolean value) {
         paused = value;
         invalidate.run();
@@ -210,7 +213,6 @@ public final class GltfAnimationLayer {
         if (!Double.isFinite(speed)) throw new IllegalArgumentException("Use a finite speed");
     }
 
-    // Zero holds the current time and keeps the direction.
     public GltfAnimationLayer speed(double speed) {
         checkSpeed(speed);
         if (current == null) throw new IllegalStateException("No active state");
@@ -242,12 +244,12 @@ public final class GltfAnimationLayer {
         float mix = mix(ahead);
         if (outgoing.isEmpty() || mix == 1) {
             if (current == null || mix == 0) return null;
-            return new GltfAnimationPose.Layer(mask, List.of(current.sample(ahead, weight * mix)));
+            return new GltfAnimationPose.Layer(mask, List.of(current.sample(ahead, weight * mix)), additive);
         }
         List<GltfAnimationPose.Sample> samples = new ArrayList<>(outgoing.size() + 1);
         for (Track track : outgoing) samples.add(track.sample(ahead, weight * track.weight * (1 - mix)));
         if (current != null && mix > 0) samples.add(current.sample(ahead, weight * mix));
-        return new GltfAnimationPose.Layer(mask, samples);
+        return new GltfAnimationPose.Layer(mask, samples, additive);
     }
 
     void advance(double seconds, List<Runnable> pending) {

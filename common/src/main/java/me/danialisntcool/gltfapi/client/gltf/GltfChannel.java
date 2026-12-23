@@ -17,7 +17,6 @@ public enum GltfChannel {
         return "gltf_renderer_api.channel." + name().toLowerCase(Locale.ROOT);
     }
 
-    // Red, green, blue or alpha when only one component of the map is read.
     public String component() {
         return switch (this) {
             case OCCLUSION, CLEARCOAT, TRANSMISSION -> "red";

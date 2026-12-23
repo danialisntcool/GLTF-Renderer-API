@@ -35,7 +35,6 @@ final class GltfUploadedTexture extends AbstractTexture {
         return detail == null ? super.getId() : detail.getId();
     }
 
-    // This mod's shaders read linear light. Entity shaders and shader packs expect the stored values.
     void decode(boolean linear) {
         if (detail != null) {
             detail.decode(linear);

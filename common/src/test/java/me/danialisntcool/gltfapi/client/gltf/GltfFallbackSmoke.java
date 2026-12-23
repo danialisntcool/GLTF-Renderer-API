@@ -32,6 +32,8 @@ public final class GltfFallbackSmoke {
             color(h, "blue", "0,0,1", false, 0, 1);
             color(h, "both", "1,1,1", true, 2.25F, 2.75F);
             color(h, "tiled", "1,1,1", false, 0, 3);
+            var cube = new GltfFixture();
+            cube.box(cube.material("{}")).write(h.pack, "cube.gltf");
             h.reload();
             drawResults(h);
             glowingEntities(h);
@@ -40,6 +42,8 @@ public final class GltfFallbackSmoke {
             orthographicWorld(h);
             viewportPerView(h);
             bakedSidesAndUvs(h);
+            blockStatesTurnModelsInPlace();
+            facesOnTheEdgeHideBehindNeighbours();
             mistypedReload(h);
             h.checkErrors("fallbacks");
         }
@@ -191,9 +195,9 @@ public final class GltfFallbackSmoke {
         }
         for (String name : List.of("both.gltf", "tiled.gltf")) {
             var primitive = GltfModelManager.getInstance().requireModel(model(name).location()).primitives().get(0);
-            var quads = GltfUnbakedGeometry.collect(sprite, false, output -> GltfBakedGeometry.bake(model(name).location(), primitive, new Matrix4f(), false, sprite, output));
+            var quads = GltfUnbakedGeometry.collect(sprite, false, java.util.Map.of(), output -> GltfBakedGeometry.bake(model(name).location(), primitive, new Matrix4f(), false, sprite, output));
             boolean both = name.startsWith("both");
-            check(quads.size() == (both ? 4 : 2), name + " baked into " + quads.size() + " triangles");
+            check(quads.size() == (both ? 2 : 1), name + " baked into " + quads.size() + " quads");
             float low = 9, high = -9;
             for (BakedQuad quad : quads) for (int vertex = 0; vertex < 4; vertex++) {
                 float u = Float.intBitsToFloat(quad.getVertices()[vertex * 8 + 4]);
@@ -201,8 +205,30 @@ public final class GltfFallbackSmoke {
                 high = Math.max(high, u);
             }
             check(Math.abs(low - (both ? 0.25F : 0)) < 1e-4F && Math.abs(high - (both ? 0.75F : 1)) < 1e-4F, name + " samples " + low + " to " + high);
-            if (both) check((byte) (quads.get(0).getVertices()[7] >> 16) == 127 && (byte) (quads.get(2).getVertices()[7] >> 16) == -127
-                    && quads.get(0).getDirection() != quads.get(2).getDirection(), "The back side has no normal of its own");
+            if (both) check((byte) (quads.get(0).getVertices()[7] >> 16) == 127 && (byte) (quads.get(1).getVertices()[7] >> 16) == -127
+                    && quads.get(0).getDirection() != quads.get(1).getDirection(), "The back side has no normal of its own");
+        }
+    }
+
+    private static void blockStatesTurnModelsInPlace() {
+        var turned = GltfUnbakedGeometry.placement(net.minecraft.client.resources.model.BlockModelRotation.X0_Y90, com.mojang.math.Transformation.identity())
+                .transformPosition(new org.joml.Vector3f(0.2F, 0.5F, 0.7F));
+        check(turned.distance(0.3F, 0.5F, 0.2F) < 1e-5F, "A turned block moved its model to " + turned);
+        var mirrored = new com.mojang.math.Transformation(new org.joml.Vector3f(1, 0, 0), null, new org.joml.Vector3f(-1, 1, 1), null);
+        var placed = GltfUnbakedGeometry.placement(net.minecraft.client.resources.model.BlockModelRotation.X0_Y0, mirrored).transformPosition(new org.joml.Vector3f(0.2F, 0.5F, 0.7F));
+        check(placed.distance(0.8F, 0.5F, 0.7F) < 1e-5F, "The root transform moved a point to " + placed);
+    }
+
+    private static void facesOnTheEdgeHideBehindNeighbours() throws Exception {
+        TextureAtlasSprite sprite = (TextureAtlasSprite) unsafe().allocateInstance(TextureAtlasSprite.class);
+        var primitive = GltfModelManager.getInstance().requireModel(model("cube.gltf").location()).primitives().get(0);
+        for (float size : new float[]{0.5F, 0.4F}) {
+            var culled = new java.util.EnumMap<net.minecraft.core.Direction, List<BakedQuad>>(net.minecraft.core.Direction.class);
+            for (var direction : net.minecraft.core.Direction.values()) culled.put(direction, new java.util.ArrayList<>());
+            var root = new Matrix4f().translation(0.5F, 0.5F, 0.5F).scale(size, size, -size);
+            var quads = GltfUnbakedGeometry.collect(sprite, false, culled, output -> GltfBakedGeometry.bake(model("cube.gltf").location(), primitive, root, true, sprite, output));
+            check(quads.size() == (size == 0.5F ? 0 : 6), size + " leaves " + quads.size() + " open faces");
+            if (size == 0.5F) culled.forEach((direction, faces) -> check(faces.size() == 1 && faces.get(0).getDirection() == direction, direction + " has " + faces.size() + " faces"));
         }
     }
 

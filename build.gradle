@@ -6,3 +6,11 @@ plugins {
 
 version = mod_version
 group = mod_group_id
+
+// The same sources give the same JAR.
+allprojects {
+    tasks.withType(AbstractArchiveTask).configureEach {
+        preserveFileTimestamps = false
+        reproducibleFileOrder = true
+    }
+}

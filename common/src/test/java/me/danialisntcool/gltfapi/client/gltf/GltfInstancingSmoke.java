@@ -93,9 +93,9 @@ public final class GltfInstancingSmoke {
             float[] data = new float[64];
             float[] instance = new float[32];
             Matrix4f[] poses = crossfadeTransforms();
-            GltfNativeBatch.pack(poses[0].scale(0.3F), 0, 0, instance, new Matrix3f());
+            GltfInstances.pack(poses[0].scale(0.3F), 0, 0, instance, new Matrix3f());
             System.arraycopy(instance, 0, data, 0, 32);
-            GltfNativeBatch.pack(poses[1].scale(0.3F),
+            GltfInstances.pack(poses[1].scale(0.3F),
                     0x00f000f0, 0x000a0000, instance, new Matrix3f());
             System.arraycopy(instance, 0, data, 32, 32);
             GL13.glActiveTexture(GL13.GL_TEXTURE0 + 8);
@@ -107,6 +107,7 @@ public final class GltfInstancingSmoke {
             var budget = GltfPersistentStream.class.getDeclaredField("allocatedBytes");
             budget.setAccessible(true);
             for (int pass = 0; pass < 9; pass++) {
+                GltfPersistentStreamSmoke.nextFrame();
                 int previousTexture = GL11.glGetInteger(GL31.GL_TEXTURE_BINDING_BUFFER);
                 int previousBuffer = GL11.glGetInteger(GL31.GL_TEXTURE_BUFFER);
                 long reserved = GltfPersistentStream.allocatedBytes();

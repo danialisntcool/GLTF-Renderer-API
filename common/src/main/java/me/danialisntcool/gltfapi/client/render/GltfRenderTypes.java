@@ -70,7 +70,7 @@ public final class GltfRenderTypes extends RenderStateShard {
         }
         return RenderType.create("gltf_" + key.alpha().name().toLowerCase(),
                 DefaultVertexFormat.NEW_ENTITY, VertexFormat.Mode.TRIANGLES, 1536,
-                true, false, builder.createCompositeState(true));
+                false, false, builder.createCompositeState(true));
     }
 
     private enum Alpha {

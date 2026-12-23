@@ -16,7 +16,6 @@ import java.io.IOException;
 import static me.danialisntcool.gltfapi.client.gltf.GltfMaterialExtensions.*;
 
 public final class GltfExtendedShader extends GltfModelShader {
-    // Minecraft and RenderSystem only track the first twelve texture units.
     private static final int FIRST_UNIT = 12;
     private static final String[] SAMPLERS = {"LayerClearcoat", "LayerClearcoatRoughness", "LayerClearcoatNormal",
             "LayerTransmission", "LayerThickness", "LayerSheenColor", "LayerSheenRoughness", "LayerSpecular",

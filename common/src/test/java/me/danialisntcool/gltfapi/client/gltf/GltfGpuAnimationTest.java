@@ -29,25 +29,24 @@ final class GltfGpuAnimationTest {
     }
 
     @Test
-    void batchSharesPosesBeyondTheModelCacheWithoutSharingEdits() {
+    void aCrowdSharesPosesWithoutSharingEdits() {
         try (var model = GltfGpuAnimationSmoke.rig()) {
-            var batch = new GltfBatchPoses();
             var options = GltfRenderOptions.DEFAULT.withAnimation("Move", 0);
-            var first = batch.get(model, options);
-            for (int i = 1; i <= 20; i++) batch.get(model, options.withAnimation("Move", i / 32f));
-            assertSame(first, batch.get(model, options.withTransform(new Vector3f(42, 0, 0),
+            var first = model.renderState(options);
+            for (int i = 1; i <= 20; i++) model.renderState(options.withAnimation("Move", i / 32f));
+            assertSame(first, model.renderState(options.withTransform(new Vector3f(42, 0, 0),
                     new Quaternionf(), new Vector3f(2))));
             var offsets = new GltfNodeRotationOffsets().set("part256", new Quaternionf().rotateZ(0.3f));
             var edited = options.withNodeRotationOffsets(offsets);
-            var state = batch.get(model, edited);
-            assertSame(state, batch.get(model, edited));
+            var state = model.renderState(edited);
+            assertSame(state, model.renderState(edited));
             assertNotSame(first, state);
             offsets.set("part256", new Quaternionf().rotateZ(0.7f));
-            assertNotSame(state, batch.get(model, edited));
-            batch.clear();
+            assertNotSame(state, model.renderState(edited));
+            GltfFrame.begin();
             GltfFrame.begin();
             for (int i = 0; i < 9; i++) model.renderState(options.withAnimation("Move", 2 + i));
-            assertNotSame(first, batch.get(model, options));
+            assertNotSame(first, model.renderState(options));
         }
     }
 

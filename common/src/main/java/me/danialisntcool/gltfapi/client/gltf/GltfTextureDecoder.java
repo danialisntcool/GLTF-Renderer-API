@@ -172,7 +172,6 @@ final class GltfTextureDecoder {
         }
     }
 
-    // Averages light instead of encoded values, so high-contrast images keep their brightness.
     private static void colorFilter(ByteBuffer pixels, int w, int h, ByteBuffer result, int dx, int dy) {
         long samples = (long) dx * dy;
         for (int y = 0; y < h; y += dy) {

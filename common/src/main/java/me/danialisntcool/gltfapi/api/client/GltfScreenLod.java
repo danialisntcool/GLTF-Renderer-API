@@ -6,9 +6,7 @@ import me.danialisntcool.gltfapi.client.gltf.GltfFrame;
 import java.util.List;
 import java.util.Objects;
 
-// Keep one selector per object so switches stay stable.
 public final class GltfScreenLod {
-    // Used while the projected diameter is at least this many pixels.
     public record Level(GltfModelHandle model, double minimumPixels) {
         public Level {
             Objects.requireNonNull(model);
@@ -26,7 +24,6 @@ public final class GltfScreenLod {
         this(levels, 0.1, 0.25);
     }
 
-    // Hysteresis is a fraction of each threshold. Both levels are drawn during a transition.
     public GltfScreenLod(List<Level> levels, double hysteresis, double transitionSeconds) {
         if (levels.isEmpty()) throw new IllegalArgumentException("Screen LOD requires at least one level");
         this.levels = List.copyOf(levels);
@@ -60,7 +57,6 @@ public final class GltfScreenLod {
         return settled ? index : current;
     }
 
-    // Loading can fail for single levels. The nearest one that is loaded takes over, coarser levels first.
     GltfModelHandle loaded(GltfModelHandle wanted) {
         if (wanted.isLoaded()) return wanted;
         int index = 0;
@@ -87,7 +83,6 @@ public final class GltfScreenLod {
             return lod;
         }
 
-        // The model on screen now, which is another level if this one could not be loaded.
         public GltfModelHandle visibleModel() {
             return lod.loaded(lod.levels.get(level()).model());
         }
@@ -99,8 +94,6 @@ public final class GltfScreenLod {
         private double largest;
         private boolean severalViews;
 
-        // Repeated calls in one frame keep the first result. When a mirror and the main view both draw the object,
-        // the larger size of the previous frame decides for both.
         public void update(double pixels) {
             update(pixels, GltfFrame.index(), GltfFrame.seconds());
         }

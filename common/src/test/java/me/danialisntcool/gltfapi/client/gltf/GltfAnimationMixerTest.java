@@ -143,4 +143,24 @@ class GltfAnimationMixerTest {
         assertNotSame(a, pose());
         assertSame(a, model.renderState(GltfRenderOptions.DEFAULT.withPose(second.pose())));
     }
+
+    @Test
+    void additiveLayersAddTheirMovementToTheLayersBelow() {
+        controller.layer("base").state("rest", "rest", LOOP).play("rest");
+        var extra = controller.layer("extra").state("raise", "raise", LOOP).state("turn", "turn", LOOP).additive(true).weight(0.5f).play("raise");
+        var raised = pose();
+        assertEquals(2 + 6, raised.transforms()[0].m30(), 1e-5);
+        assertEquals(2 + 3, raised.transforms()[1].m31(), 1e-5);
+        assertEquals(4, raised.transforms()[2].m32(), 1e-5);
+        assertArrayEquals(new float[]{1, 0.5f}, raised.morphWeights()[1], 1e-6f);
+        extra.play("turn");
+        var turned = pose();
+        assertEquals(1, turned.transforms()[0].m01(), 1e-5);
+        assertEquals(2, turned.transforms()[1].m11() + Math.abs(turned.transforms()[1].m10()), 1e-5);
+        extra.weight(0);
+        assertEquals(2, pose().transforms()[0].m30());
+        extra.weight(1).mask(GltfAnimationMask.nodes("hand")).play("raise");
+        assertEquals(2, pose().transforms()[0].m30());
+        assertEquals(8, pose().transforms()[2].m32(), 1e-5);
+    }
 }

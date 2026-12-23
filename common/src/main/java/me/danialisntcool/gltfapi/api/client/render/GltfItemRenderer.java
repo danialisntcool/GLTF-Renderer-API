@@ -40,7 +40,6 @@ public class GltfItemRenderer extends BlockEntityWithoutLevelRenderer {
                 packedOverlay,
                 renderOptions(stack, displayContext));
         boolean gui = displayContext == ItemDisplayContext.GUI, glint = glint(stack, displayContext);
-        // The glint follows the model right away, so the model cannot wait in a queue or an icon.
         if (gui && !glint && GltfGuiIconCache.render(model, context)) return;
         if (gui) GltfApi.renderBuffered(model, context);
         else if (glint) GltfApi.draw(model, context);

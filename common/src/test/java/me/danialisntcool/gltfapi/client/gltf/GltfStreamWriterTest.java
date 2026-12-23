@@ -86,7 +86,7 @@ final class GltfStreamWriterTest {
         Matrix4f pose = new Matrix4f().translate(4, 5, 6).rotateX(0.6F).scale(2, 3, 4);
         float[] data = new float[32];
         Matrix3f normal = new Matrix3f();
-        GltfNativeBatch.pack(pose, 0x00f000b0, 0x000a0004, data, normal);
+        GltfInstances.pack(pose, 0x00f000b0, 0x000a0004, data, normal);
         assertEquals(4, data[12]);
         assertEquals(5, data[13]);
         assertEquals(6, data[14]);

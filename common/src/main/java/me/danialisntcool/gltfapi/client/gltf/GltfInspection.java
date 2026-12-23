@@ -22,21 +22,18 @@ public final class GltfInspection {
     record Draw(GltfModel model, GltfRenderOptions options, Matrix4f modelView, Decision decision, int level) {
     }
 
-    // The failure is null while the model is usable.
     public record Entry(ResourceLocation id, boolean loaded, String failure) {
     }
 
     public record Node(String name, int depth, boolean joint, boolean mesh) {
     }
 
-    // Shared texture bytes belong to several models. Reserved bytes are uploads that have not finished.
     public record Memory(long geometry, long previews, long details, long sharedTextures, long reserved, int textures, int shared) {
         public long owned() {
             return geometry + previews + details;
         }
     }
 
-    // The best width is what the current settings allow, which can be less than the source.
     public record TextureUse(int sourceWidth, int sourceHeight, int width, int height, int bestWidth,
                              long previewBytes, long detailBytes, long reservedBytes) {
     }
@@ -55,7 +52,6 @@ public final class GltfInspection {
         return List.copyOf(result.values());
     }
 
-    // Parents come before their children, in the order of the file.
     public static List<Integer> nodeOrder(GltfModel model) {
         List<Integer> order = new ArrayList<>();
         for (int node = 0; node < model.nodeNames().size(); node++) {
@@ -115,7 +111,6 @@ public final class GltfInspection {
         return GltfModelManager.getInstance().textureUse(id);
     }
 
-    // Overlays draw what the previous stage collected, so recording stops while they are off.
     public static void recording(boolean enabled) {
         recording = enabled;
         RECORDED.clear();
@@ -145,14 +140,12 @@ public final class GltfInspection {
         return shown.size();
     }
 
-    // Box colors of the last frame, so a legend can leave out the rest.
     public static java.util.Set<Integer> shownColors() {
         java.util.Set<Integer> colors = new java.util.HashSet<>();
         for (Draw draw : shown) colors.add(color(draw));
         return colors;
     }
 
-    // Depth testing keeps overlays from revealing models behind terrain.
     public static void drawWorld(boolean bounds, boolean skeleton, boolean wireframe) {
         GltfWorldQueue.beforeOverlays();
         if (RECORDED.isEmpty()) return;
@@ -187,7 +180,6 @@ public final class GltfInspection {
         return LEVELS[Math.min(draw.level, LEVELS.length - 1)];
     }
 
-    // One color per detail level, from the most detailed to the coarsest.
     public static final int[] LEVELS = {0xFF6FA8FF, 0xFF5CC9C9, 0xFFF08A4B, 0xFFE5736B};
 
     static float markerSize(float[] box) {
